@@ -1548,7 +1548,7 @@ V.finalize = () => {
   const t = todayISO();
   const cand = SEED.schedule.filter(r=>r.date<=t && !/closed|cancel/i.test(r.notes)).map(r=>r.date);
   const d = S.fzDate || (cand.find(x=>x===t) || (pendingRound()||{}).date || cand[cand.length-1]);
-  ensureLive(d);
+  ensureLive(d); ensurePastCi(d);   // past check-ins tell the scorecard emails who was in skins / closest to the pin
   const sch = schedFor(d), L = S.live[d] || {}, ex = S.dbRounds[d];
   const sheetRound = SEED.rounds.find(r=>r.date===d);
   const ci = d===S.ciDate ? [...Object.keys(S.checkins), ...Object.keys(S.guestsIn||{})] : [];
@@ -1575,6 +1575,76 @@ V.finalize = () => {
   ${ex?.finalized?`<div class="small muted">Finalized ${fmt(ex.finalizedAt.slice(0,10))}. <a href="#results" data-resgo="${d}">See payouts →</a></div>`:''}
   <div class="small muted">NS marks a no-show. Quotas are the average of each player's last 3 rounds, so they update on their own once the round is final.</div></main>`;
 };
+
+/* ---- Email each member their scorecard once a round is finalized ----
+   Sent by a small Google Apps Script running on Ray's Workspace account (see apps-script/Scorecard-Mailer.gs).
+   Members only: guests and players without an email on file are skipped. Wednesday rounds only, never side rounds.
+   No extra database writes: the script itself remembers which rounds it already emailed. */
+const SCORECARD_MAIL_URL = 'https://script.google.com/macros/s/AKfycbwcPxJZ16Kf6qwMGE7XCTRyPpWmajPWDZ6b1ODOu-GuaZKcd0VsgIP5y_Q2toX2imBb4w/exec';   // paste the Apps Script web app URL here (ends in /exec). Blank = emails turned off.
+function mailScoreCell(g, par){
+  if (!g) return '<td style="padding:4px 0;text-align:center;color:#9a9a9a;border:1px solid #e3e3e3">·</td>';
+  const d = g - par, st = d<=-2 ? 'background:#e8b938;color:#1c1c1c;font-weight:800' : d===-1 ? 'background:#c62828;color:#fff;font-weight:800'
+    : d===0 ? 'color:#1c1c1c' : d===1 ? 'background:#dbe7f5;color:#1c1c1c' : 'background:#9fb9d8;color:#1c1c1c';
+  return `<td style="padding:4px 0;text-align:center;border:1px solid #e3e3e3;${st}">${g}</td>`;
+}
+function mailCard(d, pid, P, nextQ){
+  const p = PBY[pid], sch = schedFor(d) || {}, crs = courseInfo(sch.course), pars = crs.pars;
+  const x = (S.live[d]||{})[pid], has = !!(x && x.holes && Object.keys(x.holes).length && pars);
+  const pts = scoresFor(p)[d], q = quotaOn(pid, d), plus = typeof pts==='number' && q!==null ? pts-q : null;
+  const t = has ? cardTotals(x.holes, pars) : null;
+  const when = fmt(d,{weekday:'long',month:'long',day:'numeric',year:'numeric'}), course = crs.name || sch.course || '';
+  const nm = shortName(p.name), first = nm.split(' ')[0];
+  const tile = (l,v) => `<td style="padding:8px 4px;text-align:center;border:1px solid #e3e3e3;width:25%"><div style="font-size:11px;color:#6b6b6b;text-transform:uppercase;letter-spacing:.5px">${l}</div><div style="font-size:20px;font-weight:800;color:#2f5419">${v}</div></td>`;
+  const nine = (a) => { const hs = Array.from({length:9},(_,i)=>a+i); let g=0, pp=0, pr=0, n=0;
+    hs.forEach(h=>{ const v=+x.holes[h]; pr+=pars[h-1]; if (v>0){ g+=v; pp+=holePts(v,pars[h-1]); n++; } });
+    const c = 'padding:4px 0;text-align:center;border:1px solid #e3e3e3';
+    return `<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;font-size:13px;margin-top:8px">
+      <tr style="background:#2f5419;color:#fff;font-weight:700"><td style="${c};text-align:left;padding-left:6px;width:52px">Hole</td>${hs.map(h=>`<td style="${c}">${h}</td>`).join('')}<td style="${c};width:40px">${a===1?'Out':'In'}</td></tr>
+      <tr style="color:#6b6b6b"><td style="${c};text-align:left;padding-left:6px">Par</td>${hs.map(h=>`<td style="${c}">${pars[h-1]}</td>`).join('')}<td style="${c}">${pr}</td></tr>
+      <tr><td style="${c};text-align:left;padding-left:6px;font-weight:700">Score</td>${hs.map(h=>mailScoreCell(+x.holes[h], pars[h-1])).join('')}<td style="${c};font-weight:800">${n?g:'·'}</td></tr>
+      <tr style="color:#3d6b22"><td style="${c};text-align:left;padding-left:6px">Points</td>${hs.map(h=>{ const v=+x.holes[h]; return `<td style="${c}">${v>0?holePts(v,pars[h-1]):''}</td>`; }).join('')}<td style="${c};font-weight:800">${n?pp:''}</td></tr></table>`; };
+  // what this player won today
+  const won = [];
+  (P.q.pays||[]).filter(w=>w.pid===pid).forEach(w=>won.push([`Quota game · ${w.tie?'T':''}${w.place}${['st','nd','rd'][w.place-1]||'th'} place`, w.amt]));
+  if (P.k) P.k.winners.filter(w=>w.pid===pid).forEach(w=>won.push([`Skins · ${w.n} skin${w.n>1?'s':''} (hole${w.n>1?'s':''} ${P.k.holes.filter(h=>h.win.includes(pid)).map(h=>h.h).join(', ')})`, w.amt]));
+  if (P.c) P.c.C.filter(c=>c.list.length && c.list[0].pid===pid).forEach(c=>won.push([`Closest to the pin · hole ${c.h} (${ftin(c.list[0])})`, P.c.pay]));
+  const wonHTML = won.length ? `<div style="margin-top:16px;padding:12px 14px;background:#f6efd6;border-left:4px solid #e8b938;border-radius:6px">
+      <div style="font-weight:800;color:#2f5419;margin-bottom:4px">Your winnings</div>
+      ${won.map(w=>`<div style="display:flex;justify-content:space-between;font-size:14px;padding:2px 0"><span>${esc(w[0])}</span>&nbsp;&nbsp;<b>${money$(w[1])}</b></div>`).join('')}</div>` : '';
+  const html = `<div style="background:#f3f3f0;padding:16px 8px;font-family:Arial,Helvetica,sans-serif;color:#1c1c1c">
+    <div style="max-width:560px;margin:0 auto;background:#fff;border-radius:10px;overflow:hidden;border:1px solid #e3e3e3">
+    <div style="background:#2f5419;color:#fff;padding:16px 18px;border-bottom:4px solid #e8b938">
+      <div style="font-size:12px;letter-spacing:1px;color:#e8b938;font-weight:700">TRIPLE-G GENTLEMEN'S GOLF GROUP</div>
+      <div style="font-size:20px;font-weight:800;margin-top:2px">${esc(nm)}'s scorecard</div>
+      <div style="font-size:13px;opacity:.9;margin-top:2px">${esc(when)}${course?' · '+esc(course):''}</div></div>
+    <div style="padding:16px 18px">
+      <table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse"><tr>
+        ${tile('Points', typeof pts==='number'?pts:'—')}${tile('Strokes', t&&t.gross?t.gross:'—')}${tile('Quota', q??'—')}${tile('+/− Quota', plus===null?'—':(plus>0?'+':'')+plus)}</tr></table>
+      ${has ? nine(1)+nine(10)+`<div style="margin-top:8px;font-size:14px;text-align:right"><b>Total:</b> ${t.gross} strokes (${parStr(t.toPar)}) · <b>${t.pts} points</b>${t.thru<18?` · ${t.thru} holes scored`:''}</div>`
+        : `<div style="margin-top:12px;font-size:13px;color:#6b6b6b">Hole-by-hole scores weren't kept in the app for you this round, so only your point total is shown.</div>`}
+      ${wonHTML}
+      <div style="margin-top:16px;font-size:14px">${nextQ!==null&&nextQ!==undefined ? `Your quota for the next round: <b>${nextQ}</b>` : 'You need three rounds with the group to get a quota.'}</div>
+      <div style="margin-top:16px;font-size:12px;color:#6b6b6b">This is your official card, finalized by the 3G leaders. If something looks wrong, reply to this email.<br><a href="${esc(location.origin+'/')}" style="color:#3d6b22">Open the Triple-G app</a></div>
+    </div></div></div>`;
+  const text = [`${nm}'s 3G scorecard · ${when}${course?' · '+course:''}`, '',
+    `Points: ${typeof pts==='number'?pts:'—'}   Strokes: ${t&&t.gross?t.gross:'—'}   Quota: ${q??'—'}   +/- Quota: ${plus===null?'—':(plus>0?'+':'')+plus}`,
+    ...(has ? ['', 'Hole:  '+Array.from({length:18},(_,i)=>String(i+1).padStart(3)).join(''), 'Par:   '+pars.map(v=>String(v).padStart(3)).join(''), 'Score: '+Array.from({length:18},(_,i)=>String(+x.holes[i+1]||'-').padStart(3)).join('')] : []),
+    ...(won.length ? ['', 'Your winnings:', ...won.map(w=>`  ${w[0]}: ${money$(w[1])}`)] : []),
+    '', nextQ!=null ? `Your quota for the next round: ${nextQ}` : 'You need three rounds with the group to get a quota.'].join('\n');
+  return { to:(p.email||'').trim(), name:nm, subject:`Your 3G scorecard · ${fmt(d,{month:'short',day:'numeric'})}${course?' · '+course:''}`, html, text, first };
+}
+async function mailScorecards(d){
+  if (!SCORECARD_MAIL_URL || SIDE_KEY(d)) return null;
+  const R = S.dbRounds[d]; if (!R) return null;
+  const P = payoutData(d);
+  const cards = Object.entries(R.scores||{}).filter(([id,v])=>typeof v==='number' && PBY[id] && !PBY[id].guest && !(S.guestBook||{})[id] && (PBY[id].email||'').trim())
+    .map(([id])=>mailCard(d, id, P, stats(PBY[id]).quota));
+  const noEmail = Object.entries(R.scores||{}).filter(([id,v])=>typeof v==='number' && PBY[id] && !PBY[id].guest && !(S.guestBook||{})[id] && !(PBY[id].email||'').trim()).map(([id])=>sname(id));
+  if (!cards.length) return {sent:0, noEmail};
+  const idToken = await window.TG_FB.auth.currentUser.getIdToken();
+  const res = await fetch(SCORECARD_MAIL_URL, { method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify({idToken, date:d, cards}) });
+  return {...(await res.json()), noEmail};
+}
 
 /* ---- More screen (FPG layout) ---- */
 function ltRow(href, icon, title, sub, gold){ return `<a href="${href}"${gold?' class="gold"':''}><span class="ic">${ICON[icon]}</span><span><b>${title}</b><span>${sub}</span></span><span class="chev" aria-hidden="true">›</span></a>`; }
@@ -1692,8 +1762,17 @@ document.addEventListener('click', async e=>{
     if (bad){ m.textContent='Points must be whole numbers from 0 to 60.'; return; }
     if (!Object.values(scores).some(v=>typeof v==='number')){ m.textContent='Enter at least one score.'; return; }
     b.disabled=true; m.textContent='Finalizing…';
-    try{ await S.db.doc('rounds/'+d).set({date:d, course:schedFor(d)?.course||S.dbRounds[d]?.course||'', scores, cards:Object.fromEntries(Object.entries(S.live[d]||{}).filter(([,v])=>v.holes).map(([k,v])=>[k,v.holes])), finalized:true, finalizedAt:new Date().toISOString(), by:S.meFull||''}); m.textContent='Round finalized. Quotas updated.'; }
-    catch(err){ m.textContent=noWriteC; b.disabled=false; }
+    const rd = {date:d, course:schedFor(d)?.course||S.dbRounds[d]?.course||'', scores, cards:Object.fromEntries(Object.entries(S.live[d]||{}).filter(([,v])=>v.holes).map(([k,v])=>[k,v.holes])), finalized:true, finalizedAt:new Date().toISOString(), by:S.meFull||''};
+    try{ await S.db.doc('rounds/'+d).set(rd); m.textContent='Round finalized. Quotas updated.'; }
+    catch(err){ m.textContent=noWriteC; b.disabled=false; return; }
+    // email each member their finished scorecard (once per round; the mailer skips rounds it already sent)
+    if (SCORECARD_MAIL_URL){ S.dbRounds[d] = rd; m.textContent='Round finalized. Quotas updated. Emailing scorecards…';
+      try{ const r = await mailScorecards(d), miss = r && r.noEmail && r.noEmail.length ? ` No email on file for ${r.noEmail.join(', ')}.` : '';
+        m.textContent = !r ? 'Round finalized. Quotas updated.'
+          : r.already ? `Round finalized. Quotas updated. Scorecards were already emailed for this round.`
+          : r.ok ? `Round finalized. Quotas updated. Scorecards emailed to ${r.sent} member${r.sent===1?'':'s'}.${r.failed&&r.failed.length?` Could not email: ${r.failed.join(', ')}.`:''}${miss}`
+          : `Round finalized. Quotas updated. Scorecards not emailed: ${r.error||'unknown problem'}.`; }
+      catch(err){ console.warn('scorecard mail', err); m.textContent='Round finalized. Quotas updated. Scorecards could not be emailed right now.'; } }
   }
 });
 
