@@ -456,7 +456,8 @@ const DUES = (()=>{ const m={}; SEED.membership.forEach(x=>{ const k=key(x.name)
 function duesFor(p){ return DUES[key(p.name)] || null; }
 function teeHour(t){ const m = String(t||'').match(/(\d{1,2})(\d{2})/); return m ? [+m[1], +m[2]] : [8,0]; }
 function fmtTee(t){ const [h,m] = teeHour(t); const ap = h>=12?'PM':'AM'; return `${((h+11)%12)+1}:${String(m).padStart(2,'0')} ${ap}`; }
-function nextRound(){ const t=todayISO(); return SEED.schedule.find(r=>r.date>=t && !(r.cancelled || /cancel/i.test(r.notes||''))) || null; }
+/* Today's round stays the current round until leaders finalize it; then the next scheduled round takes over. */
+function nextRound(){ const t=todayISO(), done=!!(S.dbRounds&&S.dbRounds[t]&&S.dbRounds[t].finalized); return SEED.schedule.find(r=>(r.date>t || (r.date===t && !done)) && !(r.cancelled || /cancel/i.test(r.notes||''))) || null; }
 function pendingRound(){ const have=new Set(allRounds().map(r=>r.date)), t=todayISO(); return [...SEED.schedule].reverse().find(r=>r.date<t && !have.has(r.date) && !/closed|cancel/i.test(r.notes)) || null; }
 function countdown(r){
   const [h,m] = teeHour(r.time); const tee = new Date(r.date+'T00:00:00'); tee.setHours(h,m,0,0);
@@ -3279,7 +3280,7 @@ window.bootDB = (db, prof, fbUser) => {
     if (prof.role==='admin') db.collection('users').onSnapshot(snap=>{ const m={}; docsOf(snap).forEach(v=>{ if (v) m[v._id]=v; }); S.users=m; render(); }, ()=>{});
     const nr = nextRound(); S.ciDate = nr ? nr.date : todayISO();
     const docs = snap => (snap.docs||snap||[]).map(d => typeof d.data==='function' ? d.data() : d);
-    db.collection('rounds').onSnapshot(snap=>{ clearTimeout(timer); const m={}; docs(snap).forEach(v=>{ if(v&&v.date) m[v.date]=v; }); S.dbRounds=m; S.dbStatus='ready'; render(); },
+    db.collection('rounds').onSnapshot(snap=>{ clearTimeout(timer); const m={}; docs(snap).forEach(v=>{ if(v&&v.date) m[v.date]=v; }); S.dbRounds=m; S.dbStatus='ready'; { const nr=nextRound(), want=nr?nr.date:todayISO(); if (S.unsubs && want!==S.ciDate) subRound(want); } render(); },
       ()=>{ clearTimeout(timer); S.dbStatus='off'; render(); });
     ensureLive(S.ciDate);
     db.collection('pairings').onSnapshot(snap=>{ const m={}; docsOf(snap).forEach(v=>{ if(v&&v.date){ v.groups=(v.groups||[]).map(g=>Array.isArray(g)?g:(g&&Array.isArray(g.ids)?g.ids:[])); m[v.date]=v; } }); S.pairings=m; render(); }, ()=>{});
