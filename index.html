@@ -611,7 +611,7 @@ function payoutsHTML(d, rows){
   const P = payoutData(d, rows), q=P.q, k=P.k, c=P.c;
   const line = (a,b,amt) => `<div class="li" style="grid-template-columns:44px 1fr auto"><span class="small muted">${a}</span><span>${b}</span><b>${money$(amt)}</b></div>`;
   const ctpWins = c ? c.C.filter(x=>x.list.length) : [];
-  return `<section class="card"><div class="pagehead"><h2 style="margin:0">Payouts</h2><button class="btn ghost" id="poCopy" data-d="${esc(d)}" style="padding:6px 12px">Copy for group chat</button></div>
+  return `<section class="card"><div class="pagehead"><h2 style="margin:0">Payouts</h2><span class="row" style="gap:6px">${isAdmin()&&!SIDE_KEY(d)&&allRounds().some(x=>x.date===d)?`<a class="btn gold" id="poSummary" href="#summary" data-d="${esc(d)}" style="padding:6px 12px">Round summary</a>`:''}<button class="btn ghost" id="poCopy" data-d="${esc(d)}" style="padding:6px 12px">Copy for group chat</button></span></div>
   <div class="small" id="poMsg" role="status"></div>
   ${q.off ? '' : `<h3 style="margin:12px 0 2px">Quota game <span class="small muted">· ${q.n} in · pot ${money$(q.pot)}</span></h3>
   <div class="list">${q.pays.length ? q.pays.map(x=>line(`${x.tie?'T':''}${x.place}`, `${esc(sname(x.pid))} <span class="small muted">${x.plus>=0?'+':''}${x.plus}</span>`, x.amt)).join('') : '<div class="muted small">No one with a quota scored this round.</div>'}</div>`}
@@ -633,6 +633,62 @@ function payoutText(d){
   const R=roundDiff(P);
   return t + '\n\nPayouts rounded to the nearest dollar.' + ((q.pays.length||(k&&k.winners.length)||(c&&c.won)) ? ' 3G account: '+diffLine(R.net)+'.' : '');
 }
+/* ---- Round Summary (leaders): ready-to-send WhatsApp / email message for a finalized round ----
+   Read-only: builds text from the round's results and the schedule. Nothing is saved to the database,
+   so it never touches a live or unfinalized round. The announcements box is kept on this device only. */
+const SUM_NOTE_KEY = '3g-sum-note';
+function sumNoteGet(){ if (S.sumNote!==undefined) return S.sumNote; try{ S.sumNote = localStorage.getItem(SUM_NOTE_KEY)||''; }catch(_){ S.sumNote=''; } return S.sumNote; }
+function sumNoteSet(v){ S.sumNote=v; try{ localStorage.setItem(SUM_NOTE_KEY, v); }catch(_){} }
+function sumNextRound(d){ const t=todayISO(); return SEED.schedule.find(r=>r.date>d && r.date>=t && !isCancelled(r)) || null; }
+function summaryText(d, note){
+  const r = allRounds().find(x=>x.date===d), P = payoutData(d), q=P.q, k=P.k, c=P.c;
+  const L = [`⛳ *3G Results – ${fmt(d,{weekday:'short',month:'short',day:'numeric'})}${r&&r.course?' @ '+r.course:''}*`];
+  if (!q.off){ L.push('', `🏆 *Quota Game* (pot ${money$(q.pot)}, ${q.n} in)`);
+    if (q.pays.length) q.pays.forEach(x=>L.push(`${x.tie?'T':''}${x.place}. ${sname(x.pid)} ${x.plus>=0?'+':''}${x.plus} – ${money$(x.amt)}`)); else L.push('No winners'); }
+  if (k){ L.push('', `💰 *Skins* (pot ${money$(k.pot)})`);
+    if (k.winners.length) k.winners.forEach(w=>L.push(`${sname(w.pid)} – ${w.n} skin${w.n>1?'s':''} – ${money$(w.amt)}`)); else L.push('No skins won'); }
+  if (c){ const w=c.C.filter(x=>x.list.length); L.push('', `🎯 *Closest to the Pin* (${money$(c.pay)} each)`);
+    if (w.length) w.forEach(x=>L.push(`#${x.h} ${sname(x.list[0].pid)} ${ftin(x.list[0])}`)); else L.push('No entries'); }
+  if (q.pays.length||(k&&k.winners.length)||(c&&c.won)){ const R=roundDiff(P); L.push('', `Payouts rounded to the nearest dollar – ${diffLine(R.net)}.`); }
+  const nr = sumNextRound(d);
+  if (nr){ const dl=deadlineFor(nr.date);
+    L.push('', '📅 *Next Round*', `${fmt(nr.date,{weekday:'short',month:'short',day:'numeric'})} – ${nr.course}${nr.time?', '+fmtTee(nr.time):''}`);
+    if (nr.teeBox) L.push(`Tees: ${nr.teeBox}`);
+    L.push(`In/Out by ${dl.toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'})}, 12:00 PM`); }
+  const n = (note||'').trim();
+  if (n) L.push('', '📢 *Announcements*', n);
+  const link = pubLink() || (location.origin + '/');
+  L.push('', `Full results: ${link}`);
+  return L.join('\n');
+}
+V.summary = () => {
+  const rounds = allRounds(); const d = (S.sumDate && rounds.some(x=>x.date===S.sumDate)) ? S.sumDate : (S.resDate || rounds[rounds.length-1].date);
+  const note = sumNoteGet();
+  return `<main><a href="#results" class="small">← Results</a><div class="pagehead"><h1>Round Summary</h1></div>
+  <div class="muted" style="margin-top:-4px">A ready-to-send message for WhatsApp or email: payouts, the next round, and your announcements. Only finished (finalized) rounds are listed.</div>
+  <select id="sumDate" aria-label="Choose a round">${[...rounds].reverse().slice(0,12).map(x=>`<option value="${x.date}"${x.date===d?' selected':''}>${fmt(x.date,{month:'short',day:'numeric',year:'numeric'})} · ${esc(x.course)}</option>`).join('')}</select>
+  <section class="card"><label for="sumNote"><b>Announcements</b> <span class="small muted">(optional — dues, group business, anything else)</span></label>
+  <textarea id="sumNote" rows="4" style="width:100%;margin-top:6px" placeholder="e.g. 2027 dues are due by Jan 1 – see Randy.">${esc(note)}</textarea>
+  <div class="small muted">Left blank, the Announcements section is skipped. What you type stays on this phone for next time; clear it when it no longer applies.</div></section>
+  <section class="card"><h2 style="margin:0 0 8px">Preview</h2>
+  <pre id="sumPreview" style="white-space:pre-wrap;font-family:inherit;margin:0;line-height:1.45">${esc(summaryText(d, note))}</pre></section>
+  <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn gold" id="sumShare" data-d="${esc(d)}">Share…</button><button class="btn ghost" id="sumCopy" data-d="${esc(d)}">Copy</button><button class="btn ghost" id="sumEmail" data-d="${esc(d)}">Email</button></div>
+  <div class="small" id="sumMsg" role="status" style="margin-top:6px"></div>
+  <div class="small muted" style="margin-top:6px">Share opens your phone’s share menu — pick WhatsApp, Mail or Messages. Copy lets you paste it anywhere.</div></main>`;
+};
+document.addEventListener('input', e=>{ const t=e.target; if (t.id!=='sumNote') return; sumNoteSet(t.value); const p=$('#sumPreview'), b=$('#sumShare'); if (p&&b) p.textContent = summaryText(b.dataset.d, t.value); });
+document.addEventListener('change', e=>{ const t=e.target; if (t.id==='sumDate'){ S.sumDate=t.value; render(); } });
+document.addEventListener('click', async e=>{
+  const b = e.target.closest('#sumShare,#sumCopy,#sumEmail,#poSummary'); if (!b) return;
+  if (b.id==='poSummary'){ S.sumDate=b.dataset.d; return; }
+  const d=b.dataset.d, txt=summaryText(d, sumNoteGet()), m=live$('sumMsg'), r=allRounds().find(x=>x.date===d);
+  const subject = `3G Results – ${fmt(d,{month:'short',day:'numeric'})}${r&&r.course?' @ '+r.course:''}`;
+  const copy = async () => { try{ await navigator.clipboard.writeText(txt); m.textContent='Copied. Paste it in WhatsApp or an email.'; }catch(_){ m.textContent='Copy not allowed here. Press and hold the preview to select and copy it.'; } };
+  if (b.id==='sumCopy') return copy();
+  if (b.id==='sumEmail'){ location.href = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(txt.replace(/\*/g,''))}`; return; }
+  if (navigator.share){ try{ await navigator.share({title:subject, text:txt}); m.textContent=''; }catch(err){ if (err && err.name!=='AbortError') copy(); } }
+  else copy();
+});
 V.results = () => {
   const rounds = allRounds(); const d = S.resDate || rounds[rounds.length-1].date; const r = rounds.find(x=>x.date===d);
   const rows = ROSTER().map(p=>{ const s=scoresFor(p), v=s[r.date]; if (v===undefined) return null; const q = quotaBefore(p,s,r.date); return {p,v,q,plus: typeof v==='number' && q!==null ? v-q : null}; }).filter(Boolean)
@@ -1992,7 +2048,7 @@ document.addEventListener('click', e=>{
 });
 addEventListener('hashchange', ()=>document.querySelector('.whotip')?.remove());
 
-const ADMIN_ROUTES = new Set(['gamecoord','changelog','activity','backup','admin','admmembers','adminvite','admsched','admcheckin','expenses','finalize','points','scorekeeper','pairtool','pairings','pubboard']);
+const ADMIN_ROUTES = new Set(['summary','gamecoord','changelog','activity','backup','admin','admmembers','adminvite','admsched','admcheckin','expenses','finalize','points','scorekeeper','pairtool','pairings','pubboard']);
 
 /* ---- Admin: bulk invite (create many logins at once) ---- */
 const EMRX = /[^\s@<>,;"']+@[^\s@<>,;"']+\.[^\s@<>,;"']+/;
@@ -2479,7 +2535,7 @@ function pubResultHTML(r){
   const list = `<section class="card" style="padding:4px 16px"><div class="list">${rows.map((x,i)=>`<div class="li"><span class="medal">${typeof x.v==='number' && x.plus!==null && i<3 ? i+1 : ''}</span>
     <div><div class="name">${esc(shortName(x.p.name))}${x.p.guest?' <span class="pill neutral">Guest</span>':''}</div><div class="small muted">${x.v==='NS'?'No show':`${x.v} pts${x.q!==null?` · quota ${x.q}`:' · new player'}`}</div></div>
     ${x.v==='NS'?'<span class="pill bad">NS</span>':plusHtml(x.plus)}</div>`).join('')}</div></section>`;
-  return list + payoutsHTML(r.date, rows).replace(/<button[^>]*id="poCopy"[\s\S]*?<\/button>/, '');
+  return list + payoutsHTML(r.date, rows).replace(/<button[^>]*id="poCopy"[\s\S]*?<\/button>/, '').replace(/<a[^>]*id="poSummary"[\s\S]*?<\/a>/, '');
 }
 const PUB_SIDE_DAYS = 3;   // finished side rounds stay on the public page this many days
 function pubSideHTML(r){
@@ -2490,7 +2546,7 @@ function pubSideHTML(r){
   const table = `<div class="tablewrap"><table class="compact"><thead><tr><th class="num">Pos</th><th>Player</th><th class="num">Thru</th><th class="num">To par</th><th class="num">Strokes</th></tr></thead><tbody>
   ${rows.map(x=>`<tr><td class="num">${x.rank}</td><td><b>${esc(sname(x.pid))}</b>${x.guest?' <span class="small muted">guest</span>':''}</td><td class="num">${x.final?'<b class="fin">F✓</b>':x.thru===18?'F':esc(x.thru??'—')}</td><td class="num topar ${x.toPar<0?'u':x.toPar>0?'o':''}">${x.thru&&pars?parStr(x.toPar):'—'}</td><td class="num">${x.gross??'—'}</td></tr>`).join('')}
   </tbody></table></div>`;
-  return r.date===todayISO() ? table + skinsTable(k) + contestsTable(k, pars) : table + payoutsHTML(k, sidePayRows(k)).replace(/<button[^>]*id="poCopy"[\s\S]*?<\/button>/, '');
+  return r.date===todayISO() ? table + skinsTable(k) + contestsTable(k, pars) : table + payoutsHTML(k, sidePayRows(k)).replace(/<button[^>]*id="poCopy"[\s\S]*?<\/button>/, '').replace(/<a[^>]*id="poSummary"[\s\S]*?<\/a>/, '');
 }
 function pubSnapshot(){
   const d = roundDate(), sch = schedFor(d) || {};
@@ -2970,7 +3026,7 @@ document.addEventListener('change', async e=>{ const t=e.target;
 });
 
 /* ---------- router ---------- */
-const TABS = {home:'home',side:'home',sround:'home',snew:'home',backup:'more',welcome:'more',ethics:'more',members:'members',results:'results',standings:'standings',more:'more',schedule:'more',scorekeeper:'more',dues:'more',courses:'more',leaderboard:'more',pairtool:'more',pairings:'more',request:'more',expenses:'more',finalize:'more',access:'more',points:'more',score:'more',admin:'more',admmembers:'more',adminvite:'more',admsched:'more',admcheckin:'more'};
+const TABS = {summary:'results',home:'home',side:'home',sround:'home',snew:'home',backup:'more',welcome:'more',ethics:'more',members:'members',results:'results',standings:'standings',more:'more',schedule:'more',scorekeeper:'more',dues:'more',courses:'more',leaderboard:'more',pairtool:'more',pairings:'more',request:'more',expenses:'more',finalize:'more',access:'more',points:'more',score:'more',admin:'more',admmembers:'more',adminvite:'more',admsched:'more',admcheckin:'more'};
 function route(){ const h=location.hash.slice(1); return V[h]? h : 'home'; }
 function render(){
   const r = route(); const a = document.activeElement; const fid = a && a.id; const pos = a && a.selectionStart;
