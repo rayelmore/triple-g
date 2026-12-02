@@ -58,15 +58,24 @@ function doPost(e) {
   }
 }
 
-/** Confirms the app login is real and current. Returns {localId, email} or null. */
+/** Reads the app login (a Firebase ID token). Returns {localId, email} or null.
+ *  The token's signature is checked by Firestore itself in isLeader_ (a forged or expired token
+ *  can't read the users record), so no API key is needed here. Here we only check that it is
+ *  for this app and not expired. */
 function lookupUser_(idToken) {
   if (!idToken) return null;
-  const r = UrlFetchApp.fetch('https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=' + WEB_API_KEY, {
-    method: 'post', contentType: 'application/json', payload: JSON.stringify({ idToken: idToken }), muteHttpExceptions: true
-  });
-  if (r.getResponseCode() !== 200) return null;
-  const u = (JSON.parse(r.getContentText()).users || [])[0];
-  return u && u.localId ? u : null;
+  try {
+    let part = String(idToken).split('.')[1] || '';
+    part += '===='.slice((part.length % 4) || 4);
+    const p = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(part)).getDataAsString());
+    const now = Math.floor(Date.now() / 1000);
+    if (p.aud !== PROJECT_ID || p.iss !== 'https://securetoken.google.com/' + PROJECT_ID) return null;
+    if (!p.exp || p.exp < now) return null;
+    const uid = p.user_id || p.sub;
+    return uid ? { localId: uid, email: p.email || '' } : null;
+  } catch (err) {
+    return null;
+  }
 }
 
 /** Reads the caller's own users/{uid} record with their own login; leaders have role "admin". */
