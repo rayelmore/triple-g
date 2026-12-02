@@ -611,7 +611,7 @@ function payoutsHTML(d, rows){
   const P = payoutData(d, rows), q=P.q, k=P.k, c=P.c;
   const line = (a,b,amt) => `<div class="li" style="grid-template-columns:44px 1fr auto"><span class="small muted">${a}</span><span>${b}</span><b>${money$(amt)}</b></div>`;
   const ctpWins = c ? c.C.filter(x=>x.list.length) : [];
-  return `<section class="card"><div class="pagehead"><h2 style="margin:0">Payouts</h2><span class="row" style="gap:6px">${isAdmin()&&!SIDE_KEY(d)&&allRounds().some(x=>x.date===d)?`<a class="btn gold" id="poSummary" href="#summary" data-d="${esc(d)}" style="padding:6px 12px">Round summary</a>`:''}<button class="btn ghost" id="poCopy" data-d="${esc(d)}" style="padding:6px 12px">Copy for group chat</button></span></div>
+  return `<section class="card"><div class="pagehead"><h2 style="margin:0">Payouts</h2><span class="row" style="gap:6px">${isAdmin()&&!SIDE_KEY(d)&&allRounds().some(x=>x.date===d)?`<button class="btn gold" id="poSummary" data-d="${esc(d)}" style="padding:6px 12px">Round summary</button>`:''}<button class="btn ghost" id="poCopy" data-d="${esc(d)}" style="padding:6px 12px">Copy for group chat</button></span></div>
   <div class="small" id="poMsg" role="status"></div>
   ${q.off ? '' : `<h3 style="margin:12px 0 2px">Quota game <span class="small muted">· ${q.n} in · pot ${money$(q.pot)}</span></h3>
   <div class="list">${q.pays.length ? q.pays.map(x=>line(`${x.tie?'T':''}${x.place}`, `${esc(sname(x.pid))} <span class="small muted">${x.plus>=0?'+':''}${x.plus}</span>`, x.amt)).join('') : '<div class="muted small">No one with a quota scored this round.</div>'}</div>`}
@@ -680,7 +680,7 @@ document.addEventListener('input', e=>{ const t=e.target; if (t.id!=='sumNote') 
 document.addEventListener('change', e=>{ const t=e.target; if (t.id==='sumDate'){ S.sumDate=t.value; render(); } });
 document.addEventListener('click', async e=>{
   const b = e.target.closest('#sumShare,#sumCopy,#sumEmail,#poSummary'); if (!b) return;
-  if (b.id==='poSummary'){ S.sumDate=b.dataset.d; return; }
+  if (b.id==='poSummary'){ S.sumDate=b.dataset.d; location.hash='#summary'; return; }
   const d=b.dataset.d, txt=summaryText(d, sumNoteGet()), m=live$('sumMsg'), r=allRounds().find(x=>x.date===d);
   const subject = `3G Results – ${fmt(d,{month:'short',day:'numeric'})}${r&&r.course?' @ '+r.course:''}`;
   const copy = async () => { try{ await navigator.clipboard.writeText(txt); m.textContent='Copied. Paste it in WhatsApp or an email.'; }catch(_){ m.textContent='Copy not allowed here. Press and hold the preview to select and copy it.'; } };
@@ -2535,7 +2535,7 @@ function pubResultHTML(r){
   const list = `<section class="card" style="padding:4px 16px"><div class="list">${rows.map((x,i)=>`<div class="li"><span class="medal">${typeof x.v==='number' && x.plus!==null && i<3 ? i+1 : ''}</span>
     <div><div class="name">${esc(shortName(x.p.name))}${x.p.guest?' <span class="pill neutral">Guest</span>':''}</div><div class="small muted">${x.v==='NS'?'No show':`${x.v} pts${x.q!==null?` · quota ${x.q}`:' · new player'}`}</div></div>
     ${x.v==='NS'?'<span class="pill bad">NS</span>':plusHtml(x.plus)}</div>`).join('')}</div></section>`;
-  return list + payoutsHTML(r.date, rows).replace(/<button[^>]*id="poCopy"[\s\S]*?<\/button>/, '').replace(/<a[^>]*id="poSummary"[\s\S]*?<\/a>/, '');
+  return list + payoutsHTML(r.date, rows).replace(/<button[^>]*id="poCopy"[\s\S]*?<\/button>/, '').replace(/<button[^>]*id="poSummary"[\s\S]*?<\/button>/, '');
 }
 const PUB_SIDE_DAYS = 3;   // finished side rounds stay on the public page this many days
 function pubSideHTML(r){
@@ -2546,7 +2546,7 @@ function pubSideHTML(r){
   const table = `<div class="tablewrap"><table class="compact"><thead><tr><th class="num">Pos</th><th>Player</th><th class="num">Thru</th><th class="num">To par</th><th class="num">Strokes</th></tr></thead><tbody>
   ${rows.map(x=>`<tr><td class="num">${x.rank}</td><td><b>${esc(sname(x.pid))}</b>${x.guest?' <span class="small muted">guest</span>':''}</td><td class="num">${x.final?'<b class="fin">F✓</b>':x.thru===18?'F':esc(x.thru??'—')}</td><td class="num topar ${x.toPar<0?'u':x.toPar>0?'o':''}">${x.thru&&pars?parStr(x.toPar):'—'}</td><td class="num">${x.gross??'—'}</td></tr>`).join('')}
   </tbody></table></div>`;
-  return r.date===todayISO() ? table + skinsTable(k) + contestsTable(k, pars) : table + payoutsHTML(k, sidePayRows(k)).replace(/<button[^>]*id="poCopy"[\s\S]*?<\/button>/, '').replace(/<a[^>]*id="poSummary"[\s\S]*?<\/a>/, '');
+  return r.date===todayISO() ? table + skinsTable(k) + contestsTable(k, pars) : table + payoutsHTML(k, sidePayRows(k)).replace(/<button[^>]*id="poCopy"[\s\S]*?<\/button>/, '').replace(/<button[^>]*id="poSummary"[\s\S]*?<\/button>/, '');
 }
 function pubSnapshot(){
   const d = roundDate(), sch = schedFor(d) || {};
