@@ -454,6 +454,11 @@ const ROSTER = () => SEED.players.map(p => ({...p, st:stats(p)}));
   Object.keys(x).forEach(f2=>{ if (f2!=='name' && x[f2]!=null && f[f2]==null) f[f2]=x[f2]; }); return false; }); })();
 const DUES = (()=>{ const m={}; SEED.membership.forEach(x=>{ const k=key(x.name); if (!m[k]) m[k] = x; }); return m; })();
 function duesFor(p){ return DUES[key(p.name)] || null; }
+/* Honorary members keep full membership but owe no dues: they're left out of the paid/unpaid counts (set by leaders in Admin → Members) */
+const honList = () => SEED.players.filter(p=>p.honorary && !p.guest && !p.inactive);
+const isHon = name => { const k=key(name); return honList().some(p=>key(p.name)===k); };
+const duesPayers = () => SEED.membership.filter(m=>!isHon(m.name));
+const honNote = () => { const h=honList(); return h.length ? `<div class="small muted" style="margin-top:6px">🎖️ Honorary member${h.length>1?'s':''} (no dues): ${h.map(p=>esc(shortName(p.name))).join(', ')}</div>` : ''; };
 function teeHour(t){ const m = String(t||'').match(/(\d{1,2})(\d{2})/); return m ? [+m[1], +m[2]] : [8,0]; }
 function fmtTee(t){ const [h,m] = teeHour(t); const ap = h>=12?'PM':'AM'; return `${((h+11)%12)+1}:${String(m).padStart(2,'0')} ${ap}`; }
 /* Today's round stays the current round until leaders finalize it; then the next scheduled round takes over. */
@@ -530,7 +535,7 @@ V.home = () => {
   const playing = R.filter(p=>inIds.includes(p.id));
   const pubP = nr && S.pairings[nr.date] && S.pairings[nr.date].status==='published' && S.pairings[nr.date].groups.length;
   const yr = new Date().getMonth() >= 9 ? 2027 : 2026; // dues for next year open in the fall
-  const M = SEED.membership, paid = M.filter(m=>m['y'+yr]).length;
+  const M = duesPayers(), paid = M.filter(m=>m['y'+yr]).length;
   const res = R.map(p=>{ const s=scoresFor(p), v=s[last.date]; if (typeof v!=='number') return null; const q=quotaBefore(p,s,last.date); return {p,v,plus:q===null?null:v-q}; }).filter(x=>x && x.plus!==null).sort((a,b)=>b.plus-a.plus).slice(0,3);
   return `
   <section class="hero">${scene()}<div class="inner">
@@ -562,7 +567,7 @@ V.home = () => {
       <h2>${yr} Annual Dues · $25</h2>
       <div>${paid} of ${M.length} members paid</div>
       <div class="bar"><i style="width:${Math.round(paid/M.length*100)}%"></i></div>
-      <div class="small muted" style="margin-top:6px">Paid by Cash App or cash. <a href="#dues" data-duesshow="p${yr}">See who's paid</a></div>
+      <div class="small muted" style="margin-top:6px">Paid by Cash App or cash. <a href="#dues" data-duesshow="p${yr}">See who's paid</a></div>${honNote()}
     </div></section>
     ${last ? `<section class="card">
       <h2>Last Round · ${esc(last.course)}</h2>
@@ -596,7 +601,7 @@ V.members = () => {
   ${R.map(p=>{ const d=duesFor(p); const nk=nick(p.name);
     return `<div class="li">${avatar(p,true)}<div><div class="name">${esc(shortName(p.name))}${nk?` <span class="muted">“${esc(nk)}”</span>`:''}${p.guest?' <span class="pill neutral">Guest</span>':''}</div>
     <div class="small muted">${p.st.rounds} rounds in 2026${p.st.last?` · last ${fmt(p.st.last)}`:''}${p.st.avg!==null?` · avg ${p.st.avg.toFixed(1)}`:''}</div></div>
-    ${p.guest? '' : d && d['y'+yr] ? `<span class="pill good">${yr} paid</span>` : d ? `<span class="pill warn">${yr} due</span>` : '<span class="pill neutral">No dues record</span>'}</div>`; }).join('')}
+    ${p.guest? '' : p.honorary ? '<span class="pill good">Honorary</span>' : d && d['y'+yr] ? `<span class="pill good">${yr} paid</span>` : d ? `<span class="pill warn">${yr} due</span>` : '<span class="pill neutral">No dues record</span>'}</div>`; }).join('')}
   </div></div></main>`;
 };
 /* ---- Payouts for a round (same math as the Live Leaderboard) ---- */
@@ -747,7 +752,7 @@ V.scorekeeper = () => {
   <div class="row"><button class="btn" id="skSave" ${S.dbStatus==='ready'?'':'disabled'}>Save round</button><button class="btn ghost" id="skClear">Clear</button><span class="small" id="skMsg" role="status"></span></div></main>`;
 };
 V.dues = () => {
-  const M = SEED.membership;
+  const M = duesPayers();
   let show = S.duesYr || 'u2027'; if (/^\d{4}$/.test(show)) show = 'u'+show;
   const yr = show.slice(1), want = show[0]==='p';
   const opt = (v,t)=>`<option value="${v}"${show===v?' selected':''}>${t}</option>`;
@@ -757,7 +762,7 @@ V.dues = () => {
   const [p26,a26]=tot(2026), [p27,a27]=tot(2027);
   return `<main><div class="pagehead"><h1>Dues</h1></div><div class="small" id="duesMsg" role="status" style="font-weight:700"></div>
   <div class="tiles"><div class="tile"><b>2026</b><span>${p26} of ${M.length} paid · $${a26}</span><div class="bar"><i style="width:${p26/M.length*100}%"></i></div></div>
-  <div class="tile"><b>2027</b><span>${p27} of ${M.length} paid · $${a27}</span><div class="bar"><i style="width:${p27/M.length*100}%"></i></div></div></div>
+  <div class="tile"><b>2027</b><span>${p27} of ${M.length} paid · $${a27}</span><div class="bar"><i style="width:${p27/M.length*100}%"></i></div></div></div>${honNote()}
   <div class="row"><label for="duesYr" class="small">Show</label><select id="duesYr">${opt('p2027','Paid for 2027')}${opt('u2027','Unpaid for 2027')}${opt('p2026','Paid for 2026')}${opt('u2026','Unpaid for 2026')}${opt('all','Everyone')}</select><span class="muted small">${rows.length} shown</span></div>
   ${isAdmin() ? dpForm(yr) : ''}
   <div class="tablewrap"><table><thead><tr><th>Member</th><th>2026</th><th>2027</th>${isAdmin()?'<th></th>':''}</tr></thead><tbody>
@@ -1862,7 +1867,7 @@ function applyRoster(){
     if (!p){ p = {id:o.id, scores:{}, prior:[]}; SEED.players.push(p); PBY[o.id]=p; }
     p.name = composeName(o.first, o.nick, o.last);
     p.display = composeName(o.first, o.nick, (o.last||'')[0]||'');
-    p.guest = o.member === false; p.inactive = !!o.inactive; p.phone = o.phone||''; p.email = o.email||''; if (o.auto !== undefined) p.auto = !!o.auto;
+    p.guest = o.member === false; p.inactive = !!o.inactive; p.phone = o.phone||''; p.email = o.email||''; p.honorary = !!o.honorary; if (o.auto !== undefined) p.auto = !!o.auto;
   });
   rebuildSNAME(); computeCheckins();
 }
@@ -1906,6 +1911,7 @@ V.admmembers = () => {
       <div class="row" style="flex-wrap:nowrap"><label style="flex:1">Phone<input type="tel" id="amPhone" value="${esc(p?.phone||'')}" autocomplete="off"></label><label style="flex:1">Email<input type="email" id="amEmail" value="${esc(p?.email||'')}" autocomplete="off"></label></div>
       <label class="chk"><input type="checkbox" id="amMember" ${!p || !p.guest ? 'checked':''}> Member (unchecked = regular guest)</label>
       <label class="chk"><input type="checkbox" id="amAuto" ${p?.auto?'checked':''}> Wednesday regular — automatically IN every week unless they opt out</label>
+      <label class="chk"><input type="checkbox" id="amHon" ${p?.honorary?'checked':''}> Honorary member — keeps membership, pays no dues</label>
       ${p?`<label class="chk"><input type="checkbox" id="amActive" ${p.inactive?'':'checked'}> Active (inactive members keep their history but leave check-in and the directory)</label>`:''}
       ${p ? loginBox(p) : '<div class="small muted">After adding the member, open Edit again to create their login.</div>'}
       <div class="row"><button class="btn" id="amSave" data-id="${id}" ${S.dbStatus==='ready'?'':'disabled'}>${p?'Save changes':'Add member'}</button><button class="btn ghost" id="amCancel">Cancel</button><span class="small" id="amMsg" role="status"></span></div>
@@ -1917,7 +1923,7 @@ V.admmembers = () => {
   <div class="row"><button class="btn ghost" id="amWa">Export phones for WhatsApp</button><span class="small" id="amWaMsg" role="status"></span></div>
   <input type="search" id="amq" value="${esc(S.amq||'')}" placeholder="Find a member" aria-label="Find a member">
   <section class="card" style="padding:4px 16px"><div class="list">
-  ${R.length ? R.map(p=>`<div><div class="li" style="grid-template-columns:auto 1fr auto">${avatar(p,true)}<div><div class="name">${esc(shortName(p.name))}${nick(p.name)?` <span class="muted small">“${esc(nick(p.name))}”</span>`:''}${p.auto?' <span class="pill neutral">Regular</span>':''}</div><div class="small muted">${[p.phone,p.email].filter(Boolean).map(esc).join(' · ')||(stats(p).rounds?`${stats(p).rounds} rounds in 2026`:'No rounds yet')}</div></div><button class="btn ghost" data-amedit="${p.id}" style="padding:6px 12px">Edit</button></div>${ed===p.id?form(p.id):''}</div>`).join('') : '<div class="li"><span class="muted">Nobody here.</span></div>'}
+  ${R.length ? R.map(p=>`<div><div class="li" style="grid-template-columns:auto 1fr auto">${avatar(p,true)}<div><div class="name">${esc(shortName(p.name))}${nick(p.name)?` <span class="muted small">“${esc(nick(p.name))}”</span>`:''}${p.auto?' <span class="pill neutral">Regular</span>':''}${p.honorary?' <span class="pill good">Honorary</span>':''}</div><div class="small muted">${[p.phone,p.email].filter(Boolean).map(esc).join(' · ')||(stats(p).rounds?`${stats(p).rounds} rounds in 2026`:'No rounds yet')}</div></div><button class="btn ghost" data-amedit="${p.id}" style="padding:6px 12px">Edit</button></div>${ed===p.id?form(p.id):''}</div>`).join('') : '<div class="li"><span class="muted">Nobody here.</span></div>'}
   </div></section></main>`;
 };
 
@@ -1965,7 +1971,7 @@ document.addEventListener('click', async e=>{
     const isNew = b.dataset.id==='new';
     if (isNew && SEED.players.some(p=>key(p.name)===key(first+' '+last))){ if (!await ask(`${first} ${last} may already be in the roster. Add anyway?`)) return; }
     const id = isNew ? 'm'+Date.now().toString(36) : b.dataset.id;
-    const doc = {id, first, last, nick:nk, phone, email, member:$('#amMember').checked, auto:$('#amAuto').checked, inactive: $('#amActive') ? !$('#amActive').checked : false, by:S.meFull||'', at:new Date().toISOString()};
+    const doc = {id, first, last, nick:nk, phone, email, member:$('#amMember').checked, auto:$('#amAuto').checked, honorary:$('#amHon').checked, inactive: $('#amActive') ? !$('#amActive').checked : false, by:S.meFull||'', at:new Date().toISOString()};
     b.disabled=true; live$('amMsg').textContent='Saving…';
     try{ await S.db.doc('roster/'+id).set(doc); S.amEdit=null; render(); }
     catch(err){ live$('amMsg').textContent=noWrite; b.disabled=false; }
@@ -2115,7 +2121,7 @@ document.addEventListener('click', async e=>{
     if (!await ask(`Save ${list.length} email${list.length===1?'':'s'} to member profiles? No logins are created and nothing is emailed.`)) return;
     t.disabled=true; let ok=0, bad=[];
     for (const p of list){ const em=biEmail(p), sp=splitName(p.name), r=(S.roster||{})[p.id]||{};
-      try{ await S.db.doc('roster/'+p.id).set({id:p.id, first:r.first??sp.first, last:r.last??sp.last, nick:r.nick??sp.nick, phone:p.phone||'', email:em, member:!p.guest, auto:!!p.auto, inactive:!!p.inactive, by:S.meFull||'', at:new Date().toISOString()}); p.email=em; ok++; }
+      try{ await S.db.doc('roster/'+p.id).set({id:p.id, first:r.first??sp.first, last:r.last??sp.last, nick:r.nick??sp.nick, phone:p.phone||'', email:em, member:!p.guest, auto:!!p.auto, honorary:!!p.honorary, inactive:!!p.inactive, by:S.meFull||'', at:new Date().toISOString()}); p.email=em; ok++; }
       catch(err){ bad.push(shortName(p.name)); } }
     render(); live$('biSaveMsg').textContent = `Saved ${ok} email${ok===1?'':'s'} to profiles. No invites were sent.` + (bad.length?` Couldn’t save: ${bad.join(', ')}.`:'');
     return; }
@@ -2146,7 +2152,7 @@ document.addEventListener('click', async e=>{
         await S.db.doc('users/'+uid).set({role:'member', pid:p.id, email, name:shortName(p.name), by:S.meFull, at:new Date().toISOString()});
         await F.sendPasswordResetEmail(F.auth, email);
         if ((p.email||'').toLowerCase()!==email){ const s=splitName(p.name); const r=(S.roster||{})[p.id]||{};
-          try{ await S.db.doc('roster/'+p.id).set({id:p.id, first:r.first??s.first, last:r.last??s.last, nick:r.nick??s.nick, phone:p.phone||'', email, member:!p.guest, auto:!!p.auto, inactive:!!p.inactive, by:S.meFull||'', at:new Date().toISOString()}); }catch(_){} }
+          try{ await S.db.doc('roster/'+p.id).set({id:p.id, first:r.first??s.first, last:r.last??s.last, nick:r.nick??s.nick, phone:p.phone||'', email, member:!p.guest, auto:!!p.auto, honorary:!!p.honorary, inactive:!!p.inactive, by:S.meFull||'', at:new Date().toISOString()}); }catch(_){} }
         b.st[p.id]='done'; used.add(email); done++; say(p.id,'Invited ✓');
       }catch(err){
         b.st[p.id] = err?.code==='auth/email-already-in-use' ? 'That email already has a login. Remove it in Firebase → Authentication → Users, or use Members → Edit.' : err?.code==='auth/too-many-requests' ? 'Firebase paused us for sending too fast. Wait 15 minutes and press Send again.' : ('Could not invite: '+(err?.code||err?.message||'error'));
@@ -2433,8 +2439,8 @@ async function buildSeason(Y, onStep){
   sheets.push(['Pairings', pr]);
   // Dues
   const dk=duesKey(Y), du=[['Member',`${Y} dues ($)`,'How / when paid']];
-  SEED.membership.slice().sort((a,b)=>shortName(a.name).localeCompare(shortName(b.name))).forEach(m=>du.push([shortName(m.name), m[dk]||'', m[dk]?(m['memo'+dk.slice(1)]||''):'Unpaid']));
-  du.push([]); du.push(['Total collected', SEED.membership.reduce((a,m)=>a+(+m[dk]||0),0), `${SEED.membership.filter(m=>m[dk]).length} of ${SEED.membership.length} paid`]);
+  SEED.membership.slice().sort((a,b)=>shortName(a.name).localeCompare(shortName(b.name))).forEach(m=>du.push([shortName(m.name), m[dk]||'', m[dk]?(m['memo'+dk.slice(1)]||''):isHon(m.name)?'Honorary (no dues)':'Unpaid']));
+  du.push([]); du.push(['Total collected', SEED.membership.reduce((a,m)=>a+(+m[dk]||0),0), `${duesPayers().filter(m=>m[dk]).length} of ${duesPayers().length} paid`]);
   sheets.push(['Dues', du]);
   // Expenses
   const ex=[['Submitted','Who','What','Category','Amount ($)','Needed by','Decision','Decided by','Decided on','Details']];
@@ -2669,7 +2675,7 @@ document.addEventListener('change', async e=>{ const t=e.target; if (!t.dataset 
 const CH_OWNERS = ['ray.elmore@powerflightgolf.com','ray.elmore@gmail.com'];   // must match firestore.rules
 const isOwner = () => isAdmin() && CH_OWNERS.includes((S.email||'').toLowerCase());
 const CH_AREA = { treasury:'Treasury', gcpay:'Game day payments', dues:'Dues', live:'Live scores', ctp:'Closest to the pin', courses:'Course pars', settings:'Settings', pairings:'Pairings', approvals:'Expense approvals', requests:'Expense requests', rounds:'Finalized rounds', roster:'Members', sched:'Schedule', users:'Logins & roles', checkins:'Check-ins', guests:'Guests', side:'Ad hoc rounds', photos:'Photos', ethics:'Code of Ethics' };
-const CH_FIELD = { noAuto:'No auto list', reason:'Reason', date:'Date', paid:'Paid', amt:'Amount', kind:'Game', amount:'Amount', method:'How paid', paidOn:'Date paid', year:'Year', pid:'Player', hole:'Hole', status:'Status', skins:'Skins', ctp:'Closest to pin', course:'Course', time:'Time', teeTimes:'Tee times', teeBox:'Tee box', notes:'Notes', cancelled:'Cancelled', deleted:'Deleted', role:'Role', first:'First name', last:'Last name', nick:'Nickname', email:'Email', phone:'Phone', member:'Member', auto:'Auto-included', inactive:'Inactive', groups:'Groups', ft:'Feet', inch:'Inches', pts:'Points', gross:'Gross', toPar:'To par', thru:'Thru', amount:'Amount', what:'What', who:'Who', body:'Letter text', img:'Photo', scores:'Scores', finalized:'Finalized' };
+const CH_FIELD = { noAuto:'No auto list', honorary:'Honorary', reason:'Reason', date:'Date', paid:'Paid', amt:'Amount', kind:'Game', amount:'Amount', method:'How paid', paidOn:'Date paid', year:'Year', pid:'Player', hole:'Hole', status:'Status', skins:'Skins', ctp:'Closest to pin', course:'Course', time:'Time', teeTimes:'Tee times', teeBox:'Tee box', notes:'Notes', cancelled:'Cancelled', deleted:'Deleted', role:'Role', first:'First name', last:'Last name', nick:'Nickname', email:'Email', phone:'Phone', member:'Member', auto:'Auto-included', inactive:'Inactive', groups:'Groups', ft:'Feet', inch:'Inches', pts:'Points', gross:'Gross', toPar:'To par', thru:'Thru', amount:'Amount', what:'What', who:'Who', body:'Letter text', img:'Photo', scores:'Scores', finalized:'Finalized' };
 const CH_VERB = { add:'Added', edit:'Changed', delete:'Removed', save:'Saved' };
 const chArea = p => CH_AREA[String(p).split('/')[0]] || String(p).split('/')[0];
 const chWho = e => (S.users && S.users[e.uid] && S.users[e.uid].name) || e.name || e.email || 'Unknown';
