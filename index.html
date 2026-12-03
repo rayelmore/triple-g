@@ -591,7 +591,7 @@ V.home = () => {
 };
 V.members = () => {
   const q=(S.mq||'').toLowerCase();
-  let R = ROSTER().filter(p=>(!p.guest || p.st.rounds) && !p.inactive);
+  let R = ROSTER().filter(p=>!p.guest && !p.inactive); // members only (honorary included); guests live in Admin → Members
   if (q) R = R.filter(p=>p.name.toLowerCase().includes(q));
   R.sort((a,b)=>shortName(a.name).localeCompare(shortName(b.name)));
   const yr = new Date().getMonth() >= 9 ? 2027 : 2026;
