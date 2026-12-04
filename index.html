@@ -1062,13 +1062,17 @@ function ctpFor(d, pars){
   const L = S.live[d] || {};
   const E = Object.values(S.ctp[d]||{}).filter(e=>inGameOn(d, e.pid, 'ctp') && !(pars && L[e.pid]?.holes?.[e.hole] > pars[e.hole-1]));
   const par3 = pars ? pars.map((p,i)=>p===3?i+1:0).filter(Boolean) : [...new Set(E.map(e=>e.hole))].sort((a,b)=>a-b);
-  return par3.map(h=>({h, list:E.filter(e=>e.hole===h).sort((a,b)=>inches(a)-inches(b))}));
+  return par3.map((h,i)=>({h, pays:i<CTP_MAX, list:E.filter(e=>e.hole===h).sort((a,b)=>inches(a)-inches(b))}));
 }
+/* 3G rule: only the first 4 par 3s of the round pay closest to the pin (Wednesday and side rounds). Extra par 3s stay listed but pay nothing. */
+const CTP_MAX = 4;
+const ctpNoPay = (d, pars, hole) => { const c = ctpFor(d, pars).find(x=>x.h===hole); return !!(c && !c.pays); };
+const noPayNote = h => `<div class="small" style="margin:-4px 0 8px"><span class="pill warn">No payout</span> Only the first ${CTP_MAX} par 3s pay closest to the pin.</div>`;
 
 function ctpMoney(d, pars){
-  const C = ctpFor(d, pars), players = Object.values(S.live[d]||{}).filter(x=>x.holes && Object.keys(x.holes).length && inGameOn(d, x.pid, 'ctp')).length;
+  const all = ctpFor(d, pars), C = all.filter(c=>c.pays), extra = all.filter(c=>!c.pays), players = Object.values(S.live[d]||{}).filter(x=>x.holes && Object.keys(x.holes).length && inGameOn(d, x.pid, 'ctp')).length;
   const pot = gamesFor(d).ctpShare * players, won = C.filter(c=>c.list.length).length, value = won ? pot/won : 0;
-  return {C, pot, players, won, value, pay:payR(value), holes:C.length};
+  return {C, extra, pot, players, won, value, pay:payR(value), holes:C.length};
 }
 function ensureLive(d){
   if (SIDE_KEY(d)){ sideSub(d.slice(3)); return; }
@@ -1121,11 +1125,12 @@ function contestsTable(d, pars){
   <div class="tablewrap" style="margin-top:10px"><table class="compact"><thead><tr><th class="num">Hole</th><th>Leader</th><th class="num">Distance</th><th class="num">Value</th></tr></thead><tbody>
   ${C.length ? C.map(c=> c.list.length ? c.list.map((e,i)=>`<tr class="${i?'sub':'lead'}"><td class="num">${i?'':c.h}</td><td>${i?esc(sname(e.pid)):`<b>${esc(sname(e.pid))}</b>`}</td><td class="num">${ftin(e)}</td><td class="num">${i?'':money$(M.pay)}</td></tr>`).join('')
       : `<tr class="lead"><td class="num">${c.h}</td><td class="muted">No one yet</td><td></td><td></td></tr>`).join('')
+      + (M.extra||[]).map(c=>`<tr class="lead"><td class="num">${c.h}</td><td class="muted">${c.list.length?esc(sname(c.list[0].pid))+' · ':''}No payout (only the first ${CTP_MAX} par 3s pay)</td><td class="num">${c.list.length?ftin(c.list[0]):''}</td><td class="num">—</td></tr>`).join('')
     : '<tr><td colspan="4" class="muted">Add the course pars to set up the par 3 contests.</td></tr>'}
   </tbody></table></div>
   ${Object.keys(by).length?`<div class="tablewrap" style="margin-top:10px"><table class="compact"><thead><tr><th>Player</th><th class="num">CTPs</th><th class="num">Winnings</th></tr></thead><tbody>
   ${Object.entries(by).sort((a,b)=>b[1]-a[1]).map(([p,n])=>`<tr><td>${esc(sname(p))}</td><td class="num">${n}</td><td class="num">${money$(payR(n*M.value))}</td></tr>`).join('')}</tbody></table></div>`:''}
-  <div class="small muted" style="margin-top:6px">${gamesFor(d).noQuota ? `${money$(gamesFor(d).ctpShare)} per player.` : `${money$(gamesFor(d).ctpShare)} of each ${money$(gamesFor(d).ctp)} goes here.`} The pot is split evenly among the par 3s that have a winner.</div></section>`;
+  <div class="small muted" style="margin-top:6px">${gamesFor(d).noQuota ? `${money$(gamesFor(d).ctpShare)} per player.` : `${money$(gamesFor(d).ctpShare)} of each ${money$(gamesFor(d).ctp)} goes here.`} The pot is split evenly among the par 3s that have a winner. Only the first ${CTP_MAX} par 3s pay.</div></section>`;
 }
 /* Reminder on the Wednesday screens for players who are in a side round today (both can be played the same day) */
 function sideNudge(d){
@@ -1305,7 +1310,7 @@ V.score = () => {
   <div class="row" style="justify-content:center"><button class="btn big" id="scSave" ${S.dbStatus==='ready'&&!blocked?'':'disabled'}>Save</button>${ids.some(id=>saved(id))?`<button class="btn ghost" id="scClear">Clear hole ${hole}</button>`:''}</div>
   <div class="small muted" style="text-align:center">Made a mistake? Pick the hole above, fix the numbers and Save again.</div>
   <div class="small" id="scMsg" role="status" style="text-align:center"></div>`}
-  ${par===3&&!isFinal?`<section class="card" id="ctpBox" style="border:2px solid var(--gold)"><h2>Closest to the Pin · Hole ${hole}</h2>
+  ${par===3&&!isFinal?`<section class="card" id="ctpBox" style="border:2px solid var(--gold)"><h2>Closest to the Pin · Hole ${hole}</h2>${ctpNoPay(d, pars, hole)?noPayNote(hole):''}
     ${ctp.length?`<div class="list">${ctp.map((e,i)=>`<div class="li" style="grid-template-columns:auto 1fr auto auto"><span class="medal">${i+1}</span><span class="name">${esc(sname(e.pid))}</span><b>${ftin(e)}</b><button class="xbtn" data-ctpdel="${e.hole}_${e.pid}" aria-label="Remove ${esc(sname(e.pid))}">×</button></div>`).join('')}</div>`:'<div class="muted small">No one on the green yet.</div>'}
     <div class="row" style="margin-top:10px">${(()=>{ const el=ids.filter(id=>inGame(id,'ctp') && L[id]?.holes?.[hole]!=null && L[id].holes[hole]<=par);
       const over=ids.filter(id=>inGame(id,'ctp') && L[id]?.holes?.[hole]>par), uns=ids.filter(id=>inGame(id,'ctp') && L[id]?.holes?.[hole]==null);
@@ -2890,7 +2895,7 @@ function sideScoreHTML(r, k){
   ${blocked?'<div class="banner">Validate the front 9 above before scoring the back 9.</div>':''}
   <div class="row" style="justify-content:center"><button class="btn big" id="sSave" ${S.dbStatus==='ready'&&!blocked?'':'disabled'}>Save</button>${ids.some(saved)?`<button class="btn ghost" id="sClear">Clear hole ${hole}</button>`:''}</div>
   <div class="small" id="sMsg" role="status" style="text-align:center"></div>
-  ${par===3?`<section class="card" id="sCtpBox" style="border:2px solid var(--gold)"><h2>Closest to the Pin · Hole ${hole}</h2>
+  ${par===3?`<section class="card" id="sCtpBox" style="border:2px solid var(--gold)"><h2>Closest to the Pin · Hole ${hole}</h2>${ctpNoPay(k, pars, hole)?noPayNote(hole):''}
     ${ctp.length?`<div class="list">${ctp.map((e,i)=>`<div class="li" style="grid-template-columns:auto 1fr auto auto"><span class="medal">${i+1}</span><span class="name">${esc(sname(e.pid))}</span><b>${ftin(e)}</b><button class="xbtn" data-sctpdel="${e.hole}_${e.pid}" aria-label="Remove ${esc(sname(e.pid))}">×</button></div>`).join('')}</div>`:'<div class="muted small">No entries yet.</div>'}
     ${el.length?`<div class="row" style="margin-top:10px"><select id="sCtpWho" aria-label="Player">${el.map(id=>`<option value="${id}">${esc(sname(id))} (${L[id].holes[hole]})</option>`).join('')}</select>
       <input type="number" id="sCtpFt" class="sm" min="0" max="200" inputmode="numeric" placeholder="ft" aria-label="Feet"><input type="number" id="sCtpIn" class="sm" min="0" max="11" inputmode="numeric" placeholder="in" aria-label="Inches"><button class="btn gold" id="sCtpAdd">Add</button></div>`
