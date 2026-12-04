@@ -2815,6 +2815,13 @@ document.addEventListener('click', async e=>{ const b=e.target.closest('[data-bk
    Nothing here is written to rounds/, live/, checkins/ or ctp/, so Wednesday scores, quotas,
    payouts and backups are never touched. Same scoring rules; Wednesday quotas are read-only. */
 S.side = {}; S.sideSubs = {};
+/* Remember the open side round (and its tab/hole) on the phone, so a refresh — or Android reloading the page
+   in the background — comes back to the same round instead of "not found". */
+(()=>{ const KEY='tg_sideOpen'; let mem={}; try{ mem=JSON.parse(localStorage.getItem(KEY)||'{}')||{}; }catch(e){}
+  const save=()=>{ try{ localStorage.setItem(KEY, JSON.stringify(mem)); }catch(e){} };
+  [['sideId','id'],['sTab','tab'],['sHole','hole']].forEach(([prop,f])=>Object.defineProperty(S, prop, {configurable:true, enumerable:true,
+    get:()=>mem[f], set:v=>{ if (mem[f]!==v){ mem[f]=v; save(); } }}));
+})();
 const SIDE_MAX = 15;   // side rounds: no double-bogey cap (Wednesday keeps it); 15 is just a sanity limit
 function sideSub(rid){
   if (!S.db || !rid || S.sideSubs[rid]) return; S.sideSubs[rid]=true; const k='sr:'+rid;
@@ -2921,7 +2928,7 @@ function sideBoardHTML(r, k){
 }
 
 V.sround = () => {
-  const r = sideRound(sideKey()); if (!r) return `<main><a href="#side" class="small">← Side Rounds</a><div class="card">${S.dbStatus==='ready'?'This side round was not found. It may have been deleted.':'Loading…'}</div></main>`;
+  const r = sideRound(sideKey()); if (!r) return `<main><a href="#side" class="small">← Side Rounds</a><div class="card">${S.dbStatus==='ready' && S.sideLoaded?'This side round was not found. It may have been deleted.':'Loading…'}</div></main>`;
   const k=sideKey(); sideSub(r.id); const L=S.live[k]||{}, me=meId(), tab=S.sTab||'players', ids=Object.keys(L).sort((a,b)=>sname(a).localeCompare(sname(b)));
   const tabs=[['players',`Players (${ids.length})`],['score','Score'],['board','Leaderboard'],['pay','Payouts']];
   let body='';
@@ -3298,7 +3305,7 @@ window.bootDB = (db, prof, fbUser) => {
     db.collection('courses').onSnapshot(snap=>{ const m={}; docsOf(snap).forEach(v=>{ if(v&&v._id) m[v._id]=v; else if (v&&v.key) m[v.key]=v; }); S.courses=m; render(); }, ()=>{});
     db.collection('settings').onSnapshot(snap=>{ docsOf(snap).forEach(v=>{ if (v && (v._id==='points' || v.kind==='points')) S.points=v; if (v && (v._id==='games' || v.kind==='games')) S.games=v; if (v && (v._id==='welcome' || v.kind==='welcome')) S.welcome=v; if (v && (v._id==='publicboard' || v.kind==='publicboard')) S.pub=v; if (v && (v._id==='backups' || v.kind==='backups')) S.backups=v; }); render(); }, ()=>{});
     db.collection('ethics').onSnapshot(snap=>{ const m={}; docsOf(snap).forEach(v=>{ if(v&&v.pid) m[v.pid]=v; }); S.ethics=m; S.ethicsLoaded=true; render(); }, ()=>{});
-    db.collection('side').onSnapshot(snap=>{ const m={}; docsOf(snap).forEach(v=>{ if(v&&v.id&&v.date) m[v.id]=v; }); S.side=m; render(); }, ()=>{});
+    db.collection('side').onSnapshot(snap=>{ const m={}; docsOf(snap).forEach(v=>{ if(v&&v.id&&v.date) m[v.id]=v; }); S.side=m; S.sideLoaded=true; render(); }, ()=>{});
     db.collection('requests').onSnapshot(snap=>{ const m={}; docsOf(snap).forEach(v=>{ const id=v&&(v.id||v._id); if(id&&v.at){ v._id=id; m[id]=v; } }); S.requests=m; render(); }, ()=>{});
     db.collection('approvals').onSnapshot(snap=>{ const m={}; docsOf(snap).forEach(v=>{ const id=v&&(v.rid||v._id); if(id) m[id]=v; }); S.approvals=m; render(); }, ()=>{});
     db.collection('guests').onSnapshot(snap=>{ const m={}; docsOf(snap).forEach(v=>{ if(v&&v.id){ m[v.id]=v; registerGuest(v); } }); S.guestBook=m; render(); if ($('#sheet').classList.contains('open')) drawPick(); }, ()=>{});
