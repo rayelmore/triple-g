@@ -3471,7 +3471,22 @@ async function start(user){
   AUDIT = prof.role==='admin' ? { uid:user.uid, email, name:prof.name||'' } : null;
   window.TG_FB = { auth, auth2, fs, doc, setDoc, createUserWithEmailAndPassword, sendPasswordResetEmail: sendReset, signOut, uid:user.uid, email };
   SEEN = { uid:user.uid, pid:prof.pid||'', email, name:prof.name||'' }; markSeen();
-  if (!booted){ booted=true; window.bootDB(db, prof, user); } else location.reload();
+  if (!booted){ booted=true; window.bootDB(db, prof, user); if (BOOTSTRAP[email] && prof.role==='admin') copySeed(email); } else location.reload();
+}
+/* ---------- One-time move: copy the old spreadsheet data into the database (Ray only) ----------
+   After this, the next update takes the data out of the page so only signed-in members can see it. */
+function seedNote(msg, ok){
+  const n=document.createElement('div'); n.setAttribute('role','status'); n.textContent=msg;
+  n.style.cssText='position:fixed;left:12px;right:12px;top:12px;z-index:200;padding:12px 14px;border-radius:12px;font-weight:700;box-shadow:0 6px 20px rgba(0,0,0,.3);color:#fff;background:'+(ok?'#2f5419':'#9b2c2c');
+  n.addEventListener('click', ()=>n.remove()); document.body.appendChild(n); setTimeout(()=>n.remove(), 12000);
+}
+async function copySeed(email){
+  const el=document.getElementById('seed'); if (!el) return;
+  try{
+    const ref=doc(fs,'seed/main'), s=await getDoc(ref);
+    if (!s.exists()) await setDoc(ref, { json:el.textContent, at:new Date().toISOString(), by:email });
+    seedNote('✓ Spreadsheet data is saved in the database. Tell Claude it worked.', true);
+  }catch(e){ seedNote('Couldn’t copy the spreadsheet data ('+(e?.code||'error')+'). Check that the new rules were published.', false); }
 }
 /* ---------- Public leaderboard page (?lb=<key>): no login, reads only public/<key> ---------- */
 async function publicView(key){

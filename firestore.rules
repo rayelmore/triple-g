@@ -1,0 +1,194 @@
+rules_version = '2';
+// Triple-G Golf + Capricorn Bash — Firestore security rules (security review, Dec 4 2026)
+// Replace EVERYTHING in Firebase console → Firestore Database → Rules with this file, then Publish.
+// This copy in GitHub is the master: change it here first, then paste it into Firebase.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===== Shared helpers =====
+    function signedIn() { return request.auth != null; }
+    // A real email login whose address has been confirmed (anonymous Capricorn guests never pass)
+    function verified() {
+      return signedIn() && request.auth.token.email != null
+        && request.auth.token.email_verified == true;
+    }
+    function isRay() {
+      return verified()
+        && request.auth.token.email.lower() in ['ray.elmore@powerflightgolf.com', 'ray.elmore@gmail.com'];
+    }
+
+    // ===== Capricorn Bash (cb_ collections) =====
+    function cbOwner() { return isRay(); }
+    function cbOrg() {
+      // Organizer logins aren't email-confirmed in the Capricorn site, so this checks the
+      // email only. Safe as long as each organizer email on the list already has its login.
+      return cbOwner() || (signedIn() && request.auth.token.email != null &&
+        exists(/databases/$(database)/documents/cb_meta/config) &&
+        request.auth.token.email.lower() in get(/databases/$(database)/documents/cb_meta/config).data.orgs);
+    }
+    function cbMember() {
+      return signedIn() &&
+        (cbOrg() || exists(/databases/$(database)/documents/cb_members/$(request.auth.uid)));
+    }
+    match /cb_secret/{d} { allow read, write: if cbOwner(); }
+    match /cb_members/{u} {
+      allow read: if cbOrg() || (signedIn() && request.auth.uid == u);
+      allow create: if signedIn() && request.auth.uid == u &&
+        exists(/databases/$(database)/documents/cb_secret/access) &&
+        request.resource.data.code == get(/databases/$(database)/documents/cb_secret/access).data.code;
+      allow delete: if cbOrg();
+    }
+    match /cb_meta/{d} {
+      allow read: if cbMember() || (d == 'config' && signedIn());
+      allow write: if (d == 'config' && cbOwner()) || (d != 'config' && cbOrg());
+    }
+    match /cb_posts/{d}  { allow read: if cbMember(); allow write: if cbOrg(); }
+    match /cb_dates/{d}  { allow read: if cbMember(); allow write: if cbOrg(); }
+    match /cb_golf/{d}   { allow read: if cbMember(); allow write: if cbOrg(); }
+    match /cb_people/{d} { allow read: if cbMember(); allow write: if cbOrg(); }
+    match /cb_pay/{d}    { allow read, write: if cbOrg(); }
+    match /cb_comments/{d} {
+      allow read: if cbMember();
+      allow create: if cbMember() && request.resource.data.uid == request.auth.uid &&
+        request.resource.data.text is string && request.resource.data.text.size() <= 500;
+      allow delete: if cbOrg() || (signedIn() && resource.data.uid == request.auth.uid);
+    }
+    match /cb_photos/{d} {
+      allow read: if cbMember();
+      allow create: if cbMember() && request.resource.data.uid == request.auth.uid &&
+        request.resource.data.thumb.size() < 200000;
+      allow delete: if cbOrg() || (signedIn() && resource.data.uid == request.auth.uid);
+    }
+    match /cb_photofull/{d} {
+      allow read: if cbMember();
+      allow create: if cbMember() && request.resource.data.uid == request.auth.uid &&
+        request.resource.data.data.size() < 900000;
+      allow delete: if cbOrg() || (signedIn() && resource.data.uid == request.auth.uid);
+    }
+    match /cb_scores/{d}  { allow read, write: if cbMember(); }
+    match /cb_ctp/{d}     { allow read, write: if cbMember(); }
+    match /cb_hcp/{d}     { allow read: if cbMember(); allow write: if cbOrg(); }
+    match /cb_courses/{d} { allow read: if cbMember(); allow write: if cbOrg(); }
+    // ===== end Capricorn Bash =====
+
+    // ===== Triple-G =====
+    function hasProfile() { return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)); }
+    function me() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
+    function active() { return hasProfile() && me().role in ['member', 'admin']; }
+    function admin() { return hasProfile() && me().role == 'admin'; }
+    // First-time setup: the organizer's verified email may create his own leader profile.
+    function bootstrap() { return isRay(); }
+
+    // Login profiles: who is who, and their role
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || admin());
+      allow create: if admin() || (request.auth.uid == uid && bootstrap() && request.resource.data.role == 'admin');
+      allow update, delete: if admin();
+    }
+
+    // Check-ins: a member changes only their own; leaders change anyone's
+    match /checkins/{date}/players/{pid} {
+      allow read: if active();
+      allow write: if admin() || (active() && me().pid == pid);
+    }
+    // Guests: a member adds/removes only the guests they bring
+    match /checkins/{date}/guests/{gid} {
+      allow read: if active();
+      allow create, update: if admin() || (active() && request.resource.data.host == me().pid);
+      allow delete: if admin() || (active() && resource.data.host == me().pid);
+    }
+    match /guests/{gid} {
+      allow read: if active();
+      allow create: if admin() || (active() && request.resource.data.host == me().pid);
+      allow update, delete: if admin();
+    }
+
+    // Live scoring and closest to the pin: any member can score their group
+    match /live/{date}/players/{pid} { allow read, write: if active(); }
+    match /ctp/{date}/entries/{entry} { allow read, write: if active(); }
+
+    // Expense requests: any member submits; leaders manage
+    match /requests/{id} {
+      allow read, create: if active();
+      allow update, delete: if admin();
+    }
+
+    // Leader-only data: members can read, only leaders write
+    match /rounds/{id}    { allow read: if active(); allow write: if admin(); }
+    match /approvals/{id} { allow read: if active(); allow write: if admin(); }
+    match /pairings/{id}  { allow read: if active(); allow write: if admin(); }
+    match /payouts/{id}   { allow read: if active(); allow write: if admin(); }
+    match /courses/{id}   { allow read: if active(); allow write: if admin(); }
+    match /settings/{id}  { allow read: if active(); allow write: if admin(); }
+    match /roster/{id}    { allow read: if active(); allow write: if admin(); }
+    match /sched/{id}     { allow read: if active(); allow write: if admin(); }
+
+    // Code of Ethics sign-offs: members see them; each member signs only for himself
+    match /ethics/{pid} {
+      allow read: if active();
+      allow write: if active() && me().pid == pid;
+    }
+
+    // Profile photos: members see them; each member manages only his own
+    match /photos/{pid} {
+      allow read: if active();
+      allow delete: if active() && me().pid == pid;
+      allow create, update: if active() && me().pid == pid
+        && request.resource.data.img is string
+        && request.resource.data.img.size() < 100000;
+    }
+
+    // Side rounds (ad hoc rounds, kept separate from Wednesday)
+    match /side/{rid} {
+      allow read, create: if active();
+      allow update, delete: if admin() || (active() && resource.data.byPid == me().pid);
+      match /{sub}/{doc} {
+        allow read, write: if active();
+      }
+    }
+
+    // Spreadsheet history (2026 scores, dues records, schedule): members can see, only Ray saves it
+    match /seed/{id} {
+      allow read: if active();
+      allow write: if isRay();
+    }
+
+    // Dues payments: members can see, only leaders can record
+    match /dues/{id} {
+      allow read: if active();
+      allow write: if admin();
+    }
+
+    // Game Coordinator payment checkmarks: leaders only
+    match /gcpay/{date}/marks/{id} {
+      allow read, write: if admin();
+    }
+
+    // Treasury funds added by leaders
+    match /treasury/{id} {
+      allow read, write: if admin();
+    }
+
+    // Change History: leaders add entries, only Ray reads, nobody edits or erases
+    match /auditlog/{id} {
+      allow create: if admin() && request.resource.data.uid == request.auth.uid;
+      allow read: if isRay();
+      allow update, delete: if false;
+    }
+
+    // App Activity: each member notes his own visits; only Ray reads
+    match /seen/{uid} {
+      allow create, update: if hasProfile() && request.auth.uid == uid;
+      allow read: if isRay();
+    }
+
+    // Public leaderboard (?lb=key): anyone with the link can view; only members' phones update it
+    match /public/{key} {
+      allow get: if true;
+      allow list: if false;
+      allow create, update: if active()
+        && get(/databases/$(database)/documents/settings/publicboard).data.key == key;
+      allow delete: if admin();
+    }
+  }
+}
