@@ -103,9 +103,30 @@ service cloud.firestore {
       allow update, delete: if admin();
     }
 
-    // Live scoring and closest to the pin: any member can score their group
-    match /live/{date}/players/{pid} { allow read, write: if active(); }
-    match /ctp/{date}/entries/{entry} { allow read, write: if active(); }
+    // Live scoring and closest to the pin.
+    // Once pairings are published, a member scores only his own group plus anyone not in a group;
+    // a member not in any group can't score. Leaders score anyone. Draft or no pairings: any member.
+    function pairs(date) { return get(/databases/$(database)/documents/pairings/$(date)).data; }
+    function pairLocked(date) {
+      return exists(/databases/$(database)/documents/pairings/$(date))
+        && pairs(date).get('status', '') == 'published'
+        && pairs(date).get('grp', null) != null;
+    }
+    function canScore(date, pid) {
+      return admin() || (active() && (!pairLocked(date) ||
+        (me().pid in pairs(date).grp &&
+          (!(pid in pairs(date).grp) || pairs(date).grp[pid] == pairs(date).grp[me().pid]))));
+    }
+    match /live/{date}/players/{pid} {
+      allow read: if active();
+      allow create, update: if canScore(date, pid);
+      allow delete: if canScore(date, pid) || (active() && me().pid == pid);
+    }
+    match /ctp/{date}/entries/{entry} {
+      allow read: if active();
+      allow create, update: if canScore(date, request.resource.data.pid);
+      allow delete: if canScore(date, resource.data.pid);
+    }
 
     // Expense requests: any member submits; leaders manage
     match /requests/{id} {
@@ -142,8 +163,24 @@ service cloud.firestore {
     match /side/{rid} {
       allow read, create: if active();
       allow update, delete: if admin() || (active() && resource.data.byPid == me().pid);
-      match /{sub}/{doc} {
-        allow read, write: if active();
+      // the round's organizer, or a leader
+      function sideBoss() {
+        return admin() || (active() && get(/databases/$(database)/documents/side/$(rid)).data.byPid == me().pid);
+      }
+      // a player listed in this round
+      function listed() {
+        return active() && exists(/databases/$(database)/documents/side/$(rid)/players/$(me().pid));
+      }
+      // Players: anyone joins himself; listed players, the organizer and leaders add, score and remove
+      match /players/{pid} {
+        allow read: if active();
+        allow create: if sideBoss() || listed() || (active() && pid == me().pid);
+        allow update, delete: if sideBoss() || listed();
+      }
+      // Closest to the pin: listed players, the organizer and leaders
+      match /ctp/{entry} {
+        allow read: if active();
+        allow write: if sideBoss() || listed();
       }
     }
 

@@ -1804,7 +1804,7 @@ document.addEventListener('click', async e=>{
   else if (b.id==='ptNewGrp'){ const st=ptState(); if (!st.groups.length || st.groups[st.groups.length-1].length) st.groups.push([]); render(); }
   else if (b.dataset.ptsave){
     const st=ptState(), m=live$('ptMsg'), groups=st.groups.filter(g=>g.length); b.disabled=true; m.textContent='Saving…';
-    try{ await S.db.doc('pairings/'+st.date).set({date:st.date, groups: groups.map(ids=>({ids})), interval:st.interval||8, base:schedFor(st.date)?.time||'', status:b.dataset.ptsave, by:S.meFull||'', savedAt:new Date().toISOString()}); st.dirty=false; st.groups=groups; render(); live$('ptMsg').textContent = b.dataset.ptsave==='published'?'Published. Members see it on the home screen.':'Draft saved.'; }
+    try{ await S.db.doc('pairings/'+st.date).set({date:st.date, groups: groups.map(ids=>({ids})), grp: Object.fromEntries(groups.flatMap((ids,i)=>ids.map(id=>[id,i]))), interval:st.interval||8, base:schedFor(st.date)?.time||'', status:b.dataset.ptsave, by:S.meFull||'', savedAt:new Date().toISOString()}); st.dirty=false; st.groups=groups; render(); live$('ptMsg').textContent = b.dataset.ptsave==='published'?'Published. Members see it on the home screen.':'Draft saved.'; }
     catch(err){ console.warn('pairings save', err); m.textContent = err&&err.code==='permission-denied' ? noWrite : noWriteC; b.disabled=false; }
   }
   else if (b.dataset.exf){ S.exF=b.dataset.exf; render(); }
@@ -2871,6 +2871,8 @@ V.snew = () => {
 const sideValPanel = (k, ids, pars, n) => valPanel(k, ids, pars, n).replace(/data-goh=/g,'data-sgoh=').replace('id="v9"','id="sv9"').replace('id="v18"','id="sv18"').replace('id="valMsg"','id="sValMsg"');
 function sideScoreHTML(r, k){
   const L=S.live[k]||{}, C=courseInfo(r.course), pars=C.pars, inR=Object.keys(L);
+  if (!L[meId()] && !sideCan(r)) return `<section class="card"><h2>Join the round to keep score</h2><div class="muted">Only players in this side round can keep score. You can still follow along on the Leaderboard.</div>
+    <button class="btn big" id="sJoin" style="width:100%;margin-top:10px">I'm playing — add me</button></section>`;
   const ids0=myGroup(k), ids=ids0?ids0.filter(id=>L[id]):null;
   if (!ids || !ids.length || S.sPick){
     const sel=new Set((S.sPick||ids||[]).filter(id=>L[id]));
@@ -3383,7 +3385,7 @@ document.addEventListener('visibilitychange', markSeen);
    Runs after the save finishes and is never waited on, so the app is no slower.
    The "before" copy comes from the phone's local cache, which is instant and free. */
 let AUDIT = null;   // set at sign-in for leaders only; members' saves aren't logged
-const AUDIT_SKIP = new Set(['at','by','savedAt','finalizedAt','addedBy','_id']);
+const AUDIT_SKIP = new Set(['at','by','savedAt','finalizedAt','addedBy','_id','grp']);   // grp = who's in which group, a copy of groups for the database rules
 const prevOf = ref => getDocFromCache(ref).then(s => s.exists() ? s.data() : null, () => undefined);
 function flatOf(o, pre='', out={}, depth=0){
   if (o && typeof o==='object' && !Array.isArray(o) && depth<3){ for (const k of Object.keys(o)){ if (!pre && AUDIT_SKIP.has(k)) continue; flatOf(o[k], pre ? pre+'.'+k : k, out, depth+1); } }
