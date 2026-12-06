@@ -3593,6 +3593,27 @@ async function guestView(param){
   const nm = id => { const v=G.P[id]||{}; return v.guest ? `${v.first||''} ${String(v.last||'')[0]||''}.`.replace(/ \.$/,'').trim() : (v.name||'Player'); };
   const ps = n => n==null ? '—' : n===0 ? 'E' : (n>0?'+':'')+n;
   const MAX = 15, CTP_PAY = 4;
+  const payR = n => Math.floor((+n||0) + 0.5 + 1e-9);            // 3G rounds payouts to the nearest dollar
+  const usd = n => '$' + (Math.round((+n||0)*100)/100).toFixed(Number.isInteger(Math.round((+n||0)*100)/100) ? 0 : 2);
+  const buy = () => ({ skins:10, ctpShare:2, ...((G.r && G.r.buyIn) ? { skins: G.r.buyIn.skins ?? 10, ctpShare: G.r.buyIn.ctpShare ?? G.r.buyIn.ctp ?? 2 } : {}) });
+  const played = v => v && v.holes && Object.keys(v.holes).length;
+  /* Skins: gross, 1 winner per hole, must be par or better, even split across wins (same as the main leaderboard) */
+  const skins = () => { const P=pars(), pl=Object.values(G.P).filter(v=>played(v) && v.skins!==false), holes=[];
+    for (let h=1; h<=18; h++){ const sc=pl.filter(x=>x.holes[h]>0).map(x=>({pid:x.pid, g:+x.holes[h]}));
+      if (!sc.length){ holes.push({h, low:null, win:null, tie:false}); continue; }
+      const low=Math.min(...sc.map(s=>s.g)), at=sc.filter(s=>s.g===low).map(s=>s.pid), ok=low<=P[h-1];
+      holes.push({h, low, win: at.length===1 && ok ? at[0] : null, tie: at.length>1, over: at.length===1 && !ok}); }
+    const won=holes.filter(x=>x.win).length, pot=buy().skins*pl.length, value=won?pot/won:0, by={};
+    holes.forEach(x=>{ if (x.win) by[x.win]=(by[x.win]||0)+1; });
+    return {holes, pot, n:pl.length, won, value, winners:Object.entries(by).map(([pid,k])=>({pid, k, amt:payR(k*value)})).sort((a,b)=>b.k-a.k)}; };
+  /* Closest to the pin: first 4 par 3s pay; a player over par on that hole doesn't count; pot split evenly among holes won */
+  const ctps = () => { const P=pars(), par3=P.map((p,i)=>p===3?i+1:0).filter(Boolean);
+    const E=Object.values(G.C).filter(e=>{ const v=G.P[e.pid]; return v && v.ctp!==false && !(v.holes && v.holes[e.hole] > P[e.hole-1]); });
+    const C=par3.map((h,i)=>({h, pays:i<CTP_PAY, list:E.filter(e=>e.hole===h).sort((a,b)=>(a.ft*12+a.inch)-(b.ft*12+b.inch))}));
+    const n=Object.values(G.P).filter(v=>played(v) && v.ctp!==false).length, pot=buy().ctpShare*n, won=C.filter(c=>c.pays && c.list.length).length;
+    return {C, pot, n, won, pay: won ? payR(pot/won) : 0}; };
+  const nine = (ids, hs) => ids.length && ids.every(id=>hs.every(h=>G.P[id] && G.P[id].holes && G.P[id].holes[h]!=null));
+  const F9=[1,2,3,4,5,6,7,8,9], B9=[10,11,12,13,14,15,16,17,18];
   const day = d => new Date(d+'T12:00:00').toLocaleDateString('en-US', {weekday:'long', month:'short', day:'numeric'});
   let pending = false;
   const typing = () => { const a=document.activeElement; return a && box.contains(a) && (a.tagName==='SELECT' || (a.tagName==='INPUT' && a.type!=='checkbox')); };
@@ -3613,8 +3634,17 @@ async function guestView(param){
       h += `<section class="card"><h2>Who are you scoring?</h2><div class="small muted">Pick up to 5 players in your group.</div><div class="list" style="margin-top:8px">
         ${ids.length ? ids.map(id=>`<label class="li" style="grid-template-columns:auto 1fr;align-items:center"><input type="checkbox" data-gpk="${esc(id)}" ${sel.has(id)?'checked':''}><span class="name">${esc(nm(id))}</span></label>`).join('') : '<div class="muted small">No players in this round yet. Ask the organizer to add them.</div>'}
         </div><button class="btn big" id="gGo" style="width:100%;margin-top:10px" ${sel.size?'':'disabled'}>Start scoring</button><div class="small" role="status">${esc(G.msg)}</div></section>`;
+    } else if (pick.every(id=>G.P[id].final)){
+      h += `<section class="card"><h2>Round complete — thank you!</h2><div class="muted">Your group's scores are saved as final: ${pick.map(id=>esc(nm(id))).join(', ')}.</div>
+        <div class="row" style="margin-top:10px"><button class="btn ghost" id="gReopen">Reopen to fix a score</button><button class="btn ghost" id="gChange">Score a different group</button></div><div class="small" role="status">${esc(G.msg)}</div></section>`;
     } else {
       const hole = G.hole, par = P[hole-1];
+      const fDue = nine(pick, F9) && pick.some(id=>!G.P[id].v9), bDue = !fDue && nine(pick, B9) && nine(pick, F9);
+      if (fDue || bDue) h += `<section class="card" style="border:2px solid var(--gold)"><h2>${fDue?'Front 9 complete':'All 18 holes in'}</h2>
+        <div class="muted">${fDue?'Check these scores against the paper card, then tap Front 9 checked.':'Check the back 9 against the paper card, then tap Finish round.'}</div>
+        <table style="margin-top:8px"><thead><tr><th>Player</th><th class="num">${fDue?'Front':'Back'}</th><th class="num">Total</th><th class="num">To par</th></tr></thead><tbody>
+        ${pick.map(id=>{ const H=G.P[id].holes||{}, sub=(fDue?F9:B9).reduce((a,x)=>a+(+H[x]||0),0), all=tot(H); return `<tr><td>${esc(nm(id))}</td><td class="num">${sub}</td><td class="num">${all.gross}</td><td class="num">${ps(all.toPar)}</td></tr>`; }).join('')}</tbody></table>
+        <button class="btn big gold" id="${fDue?'gV9':'gFinish'}" style="width:100%;margin-top:10px">${fDue?'Front 9 checked':'Finish round'}</button><div class="small" id="gValMsg" role="status"></div></section>`;
       if (!G.draft || G.draft.h!==hole){ G.draft = { h:hole, v:{} }; pick.forEach(id=>{ const g=G.P[id].holes&&G.P[id].holes[hole]; G.draft.v[id] = g ? +g : par; }); }
       h += `<div class="small muted" style="margin:8px 0">Scoring: ${pick.map(id=>esc(nm(id))).join(', ')} · <button class="linkbtn" id="gChange">Change players</button></div>
         <div class="row" style="flex-wrap:wrap;gap:4px;margin-bottom:8px">${P.map((p,i)=>{ const n=i+1, done=pick.every(id=>G.P[id].holes&&G.P[id].holes[n]); return `<button class="btn ${n===hole?'':'ghost'}" data-gh="${n}" style="padding:4px 0;min-width:36px" aria-label="Hole ${n}${done?', scored':''}">${n}${done?'✓':''}</button>`; }).join('')}</div>
@@ -3638,7 +3668,18 @@ async function guestView(param){
     const rows = ids.map(id=>({id, ...tot(G.P[id].holes)})).sort((a,b)=>(b.thru>0)-(a.thru>0) || a.toPar-b.toPar || nm(a.id).localeCompare(nm(b.id)));
     h += `<section class="card"><h2>Leaderboard</h2><table><thead><tr><th>Player</th><th class="num">Thru</th><th class="num">To par</th><th class="num">Strokes</th></tr></thead><tbody>
       ${rows.map(x=>`<tr><td>${esc(nm(x.id))}</td><td class="num">${x.thru||'—'}</td><td class="num">${x.thru?ps(x.toPar):'—'}</td><td class="num">${x.thru?x.gross:'—'}</td></tr>`).join('')}</tbody></table>
-      <div class="small muted" style="margin-top:6px">Compare with the paper card at 9 and 18. Skins, closest to the pin and payouts show on the round's main leaderboard.</div></section>`;
+      <div class="small muted" style="margin-top:6px">Compare with the paper card at 9 and 18.</div></section>`;
+    const K = skins();
+    h += `<section class="card"><h2>Skins</h2><div class="small muted">${K.n} in · pot ${usd(K.pot)} · ${K.won} won${K.won?` · ${usd(K.value)} each`:''}</div>
+      ${K.winners.length?`<table style="margin-top:6px"><thead><tr><th>Winner</th><th class="num">Skins</th><th class="num">Payout</th></tr></thead><tbody>${K.winners.map(w=>`<tr><td>${esc(nm(w.pid))}</td><td class="num">${w.k}</td><td class="num">$${w.amt}</td></tr>`).join('')}</tbody></table>`:''}
+      <table style="margin-top:6px"><thead><tr><th class="num">Hole</th><th class="num">Low</th><th>Winner</th></tr></thead><tbody>
+      ${K.holes.map(x=>`<tr><td class="num">${x.h}</td><td class="num">${x.low??'—'}</td><td>${x.win?esc(nm(x.win)):x.tie?'<span class="muted">Tied, no skin</span>':x.over?'<span class="muted">Over par, no skin</span>':'—'}</td></tr>`).join('')}</tbody></table>
+      <div class="small muted" style="margin-top:6px">Gross score, one winner per hole, par or better. Pot split evenly across skins won, rounded to the dollar.</div></section>`;
+    const Q = ctps();
+    h += `<section class="card"><h2>Closest to the Pin</h2><div class="small muted">${Q.n} in · pot ${usd(Q.pot)}${Q.won?` · $${Q.pay} per hole won`:''}</div>
+      <table style="margin-top:6px"><thead><tr><th class="num">Hole</th><th>Leader</th><th class="num">Distance</th><th class="num">Pays</th></tr></thead><tbody>
+      ${Q.C.map(c=>`<tr><td class="num">${c.h}</td><td>${c.list.length?esc(nm(c.list[0].pid)):'<span class="muted">No one yet</span>'}</td><td class="num">${c.list.length?`${c.list[0].ft}' ${c.list[0].inch}"`:'—'}</td><td class="num">${!c.pays?'<span class="muted">No payout</span>':c.list.length?'$'+Q.pay:'—'}</td></tr>`).join('')}</tbody></table>
+      <div class="small muted" style="margin-top:6px">Only the first ${CTP_PAY} par 3s pay. Final payouts are confirmed by the organizer.</div></section>`;
     m.innerHTML = h;
   };
   box.addEventListener('focusout', () => setTimeout(() => { if (pending) draw(); }, 50));
@@ -3646,7 +3687,7 @@ async function guestView(param){
     const s = new Set(G.sel||[]); if (c.checked){ if (s.size>=5){ c.checked=false; G.msg='Up to 5 players.'; draw(); return; } s.add(c.dataset.gpk); } else s.delete(c.dataset.gpk);
     G.sel=[...s]; G.msg=''; draw(); });
   box.addEventListener('click', async e => {
-    const b = e.target.closest('#gGo,#gChange,[data-gh],[data-ginc],#gSave,#gCtpAdd,[data-gcdel]'); if (!b || dead) return;
+    const b = e.target.closest('#gGo,#gChange,[data-gh],[data-ginc],#gSave,#gCtpAdd,[data-gcdel],#gV9,#gFinish,#gReopen'); if (!b || dead) return;
     const P = pars();
     if (b.id==='gGo'){ G.pick=[...(G.sel||[])].slice(0,5); savePick(); G.hole = (()=>{ for (let n=1;n<=18;n++) if (!G.pick.every(id=>G.P[id]&&G.P[id].holes&&G.P[id].holes[n])) return n; return 18; })(); G.draft=null; G.msg=''; draw(); scrollTo(0,0); return; }
     if (b.id==='gChange'){ G.sel=[...(G.pick||[])]; G.pick=null; savePick(); G.msg=''; draw(); return; }
@@ -3656,10 +3697,12 @@ async function guestView(param){
       try{ for (const id of pick){ const v=G.P[id], g=G.draft.v[id], holes={...(v.holes||{}), [hole]:g}; if (v.holes && +v.holes[hole]===g) continue;
           const t=tot(holes), d={...v, holes, pts:t.pts, thru:t.thru, gross:t.gross, toPar:t.toPar, at:new Date().toISOString(), by:'Guest link', byGuest:true};
           if (hole<=9) delete d.v9; delete d.v18; delete d.final;
-          await setDoc(doc(fs, `side/${rid}/players/${id}`), JSON.parse(JSON.stringify(d))); }
+          await setDoc(doc(fs, `side/${rid}/players/${id}`), JSON.parse(JSON.stringify(d))); G.P[id]=d; }
         const ctpNow = P[hole-1]===3 && pick.some(id=>G.P[id].ctp!==false && G.draft.v[id]<=3);
         G.msg = ctpNow ? `Hole ${hole} saved. Enter closest-to-the-pin distances below, then tap the next hole.` : `Hole ${hole} saved.`;
-        if (!ctpNow && hole<18){ G.hole=hole+1; G.draft=null; G.msg += ` Now on hole ${G.hole}.`; }
+        const checkNow = hole===9 && nine(pick, F9) && pick.some(id=>!G.P[id].v9);
+        if (!ctpNow && !checkNow && hole<18){ G.hole=hole+1; G.draft=null; G.msg += ` Now on hole ${G.hole}.`; }
+        if (checkNow || (hole===18 && nine(pick, B9))) scrollTo(0,0);
       }catch(err){ G.msg='Couldn’t save. Check your signal and try again. If it keeps failing, the link may have been turned off.'; }
       draw(); return; }
     if (b.id==='gCtpAdd'){ const pid=document.getElementById('gCtpWho').value, ft=document.getElementById('gCtpFt').value, inch=document.getElementById('gCtpIn').value||'0', msg=document.getElementById('gCtpMsg');
@@ -3668,6 +3711,18 @@ async function guestView(param){
       try{ await setDoc(doc(fs, `side/${rid}/ctp/${G.hole}_${pid}`), {hole:G.hole, pid, ft:+ft, inch:+inch, by:'Guest link', at:new Date().toISOString()}); G.msg=`Saved ${nm(pid)} at ${ft}' ${inch}".`; }
       catch(err){ G.msg='Couldn’t save the distance. Try again.'; }
       draw(); return; }
+    if (b.id==='gV9' || b.id==='gFinish' || b.id==='gReopen'){
+      const pick=(G.pick||[]).filter(id=>G.P[id]), stamp={at:new Date().toISOString(), by:'Guest link'};
+      if (b.id==='gReopen' && !confirm('Reopen your group’s card to fix a score? You’ll check the back 9 again afterward.')) return;
+      b.disabled=true;
+      try{ for (const id of pick){ const d={...G.P[id]};
+          if (b.id==='gV9') d.v9=stamp; else if (b.id==='gFinish'){ d.v18=stamp; d.final=stamp; if (!d.v9) d.v9=stamp; } else { delete d.v18; delete d.final; }
+          await setDoc(doc(fs, `side/${rid}/players/${id}`), JSON.parse(JSON.stringify(d))); G.P[id]=d; }
+        if (b.id==='gV9'){ G.hole=10; G.draft=null; G.msg='Front 9 checked. On to hole 10.'; }
+        else if (b.id==='gReopen'){ G.hole=18; G.draft=null; G.msg='Round reopened. Fix the score, then check the back 9 again.'; }
+        else G.msg='';
+      }catch(err){ G.msg='Couldn’t save. Check your signal and try again.'; }
+      draw(); scrollTo(0,0); return; }
     if (b.dataset.gcdel){ try{ await deleteDoc(doc(fs, `side/${rid}/ctp/${b.dataset.gcdel}`)); }catch(err){ G.msg='Couldn’t remove it. Try again.'; draw(); } return; }
   });
   const fail = () => off();
