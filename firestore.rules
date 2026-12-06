@@ -161,7 +161,8 @@ service cloud.firestore {
 
     // Side rounds (ad hoc rounds, kept separate from Wednesday)
     match /side/{rid} {
-      allow read, create: if active();
+      allow read: if active() || guestOk();
+      allow create: if active();
       allow update, delete: if admin() || (active() && resource.data.byPid == me().pid);
       // the round's organizer, or a leader
       function sideBoss() {
@@ -171,16 +172,37 @@ service cloud.firestore {
       function listed() {
         return active() && exists(/databases/$(database)/documents/side/$(rid)/players/$(me().pid));
       }
-      // Players: anyone joins himself; listed players, the organizer and leaders add, score and remove
-      match /players/{pid} {
-        allow read: if active();
-        allow create: if sideBoss() || listed() || (active() && pid == me().pid);
-        allow update, delete: if sideBoss() || listed();
+      // Guest scoring link: the round's link is on, today is still the round's day, and this phone proved the link's code
+      function sideDoc() { return get(/databases/$(database)/documents/side/$(rid)).data; }
+      function linkOn() {
+        return sideDoc().get('gcode', null) is string
+          && sideDoc().get('gUntilMs', 0) is number
+          && request.time.toMillis() < sideDoc().gUntilMs;
       }
-      // Closest to the pin: listed players, the organizer and leaders
+      function guestOk() {
+        return signedIn() && linkOn()
+          && exists(/databases/$(database)/documents/side/$(rid)/gkeys/$(request.auth.uid))
+          && get(/databases/$(database)/documents/side/$(rid)/gkeys/$(request.auth.uid)).data.code == sideDoc().gcode;
+      }
+      // A phone proves the link's code once; nobody can read these back
+      match /gkeys/{uid} {
+        allow create, update: if signedIn() && request.auth.uid == uid && linkOn()
+          && request.resource.data.code == sideDoc().gcode;
+      }
+      // Players: anyone joins himself; listed players, the organizer and leaders add, score and remove.
+      // A guest link can only enter scores for players already in the round.
+      match /players/{pid} {
+        allow read: if active() || guestOk();
+        allow create: if sideBoss() || listed() || (active() && pid == me().pid);
+        allow update: if sideBoss() || listed() || (guestOk()
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['holes', 'pts', 'thru', 'gross', 'toPar', 'at', 'by', 'byGuest', 'v9', 'v18', 'final']));
+        allow delete: if sideBoss() || listed();
+      }
+      // Closest to the pin: listed players, the organizer, leaders and the guest link
       match /ctp/{entry} {
-        allow read: if active();
-        allow write: if sideBoss() || listed();
+        allow read: if active() || guestOk();
+        allow write: if sideBoss() || listed() || guestOk();
       }
     }
 

@@ -2929,6 +2929,48 @@ function sideBoardHTML(r, k){
   ${rows.length?skinsTable(k)+contestsTable(k, pars):''}`;
 }
 
+/* ---- Guest scoring link (side rounds only): guests without a login score this one round from a link.
+   Works on the round's date until midnight; the organizer or a leader can turn it off. See ?gs= in the sign-in script. ---- */
+const guestLinkOn = r => !!(r && r.gcode && r.gUntilMs && Date.now() < r.gUntilMs);
+const guestLinkURL = r => `${location.origin}${location.pathname}?gs=${r.id}.${r.gcode}`;
+function guestLinkHTML(r){
+  const day = fmt(r.date,{weekday:'short',month:'short',day:'numeric'});
+  if (guestLinkOn(r)) return `<section class="card"><h2>Guest scoring link</h2>
+    <div class="small muted">Guests without a login can score this round from this link, on ${esc(day)} until midnight. It opens this round's scoring and leaderboard only.</div>
+    <input type="text" readonly id="sgLink" value="${esc(guestLinkURL(r))}" aria-label="Guest scoring link" style="width:100%;margin-top:8px">
+    <div class="row" style="margin-top:8px"><button class="btn gold" id="sgShare">Share…</button><button class="btn ghost" id="sgCopy">Copy</button><button class="btn ghost danger" id="sgOff">Turn off link</button></div>
+    <div class="small" id="sgMsg" role="status"></div></section>`;
+  if (r.date < todayISO()) return '';
+  return `<section class="card"><h2>Guest scoring link</h2>
+    <div class="small muted">Lots of guests? Send guests a link so they can keep score without a login. It works for this round only, on ${esc(day)} until midnight, and you can turn it off anytime.</div>
+    <button class="btn" id="sgOn" style="margin-top:8px">Share scoring link</button><div class="small" id="sgMsg" role="status"></div></section>`;
+}
+async function guestLinkClick(b, r){
+  const k='sr:'+r.id, L=S.live[k]||{}, msg=live$('sgMsg');
+  if (b.id==='sgOn'){
+    const pars=courseInfo(r.course).pars;
+    if (!pars){ msg.textContent='Set this course’s pars first (More → Course Pars), so guests can score.'; return; }
+    b.disabled=true; msg.textContent='Turning on…';
+    const code=Array.from(crypto.getRandomValues(new Uint8Array(24)), x=>'abcdefghijklmnopqrstuvwxyz0123456789'[x%36]).join('');
+    try{
+      for (const [id,v] of Object.entries(L)) if (!v.guest && !v.name) await S.db.doc(`side/${r.id}/players/${id}`).set({...v, name:sname(id)});
+      const doc={...r, gcode:code, gUntilMs:new Date(r.date+'T23:59:59').getTime(), gPars:pars, gPts:ptTable(), gOn:{by:S.meFull||'', at:new Date().toISOString()}};
+      await S.db.doc('side/'+r.id).set(doc); S.side[r.id]=doc; render();
+    }catch(err){ b.disabled=false; msg.textContent=noWriteC; }
+    return;
+  }
+  if (b.id==='sgOff'){
+    if (!await ask('Turn off the guest scoring link? Anyone using it can no longer score. Scores already entered stay.')) return;
+    const doc={...r, gcode:null, gUntilMs:null};
+    try{ await S.db.doc('side/'+r.id).set(doc); S.side[r.id]=doc; render(); }catch(err){ msg.textContent=noWriteC; }
+    return;
+  }
+  const url=guestLinkURL(r), text=`Score our ${r.course} side round (${fmt(r.date,{weekday:'short',month:'short',day:'numeric'})}) — no login needed:`;
+  if (b.id==='sgShare' && navigator.share){ try{ await navigator.share({title:'Triple-G guest scoring', text, url}); }catch(e){} return; }
+  try{ await navigator.clipboard.writeText(text+' '+url); msg.textContent='Copied. Paste it in WhatsApp or a text.'; }
+  catch(e){ const el=$('#sgLink'); el.select(); msg.textContent='Press and hold the link to copy it.'; }
+}
+
 V.sround = () => {
   const r = sideRound(sideKey()); if (!r) return `<main><a href="#side" class="small">← Side Rounds</a><div class="card">${S.dbStatus==='ready' && S.sideLoaded?'This side round was not found. It may have been deleted.':'Loading…'}</div></main>`;
   const k=sideKey(); sideSub(r.id); const L=S.live[k]||{}, me=meId(), tab=S.sTab||'players', ids=Object.keys(L).sort((a,b)=>sname(a).localeCompare(sname(b)));
@@ -2947,6 +2989,7 @@ V.sround = () => {
       <div class="small" id="sPlMsg" role="status"></div></section>
     ${sideCan(r)||L[me]?`<section class="card"><h2>Add a member</h2><div class="row"><select id="sAddWho" aria-label="Member" style="flex:1"><option value="">Choose a member…</option>${pool.map(p=>`<option value="${p.id}">${esc(shortName(p.name))}</option>`).join('')}</select><button class="btn" id="sAdd">Add</button></div></section>`:''}
     ${L[me]||sideCan(r)?`<section class="card"><h2>Add a guest</h2><div class="row"><input type="text" id="sgFirst" placeholder="First name" aria-label="Guest first name" style="flex:1"><input type="text" id="sgLast" placeholder="Last name" aria-label="Guest last name" style="flex:1"><button class="btn" id="sAddGuest">Add guest</button></div><div class="small muted">Guests play skins and closest to the pin, same as everyone else.</div></section>`:''}`;
+    body += sideCan(r) ? guestLinkHTML(r) : '';
   } else if (tab==='score') body = sideScoreHTML(r, k);
   else if (tab==='board') body = sideBoardHTML(r, k);
   else body = payoutsHTML(k, sidePayRows(k));
@@ -2979,7 +3022,7 @@ async function sideRemovePlayer(r, id){
   await S.db.doc(`side/${r.id}/players/${id}`).delete();
 }
 document.addEventListener('click', async e=>{
-  const b=e.target.closest('[data-sopen],[data-snew],[data-sedit],#sMore,[data-stab],#sJoin,#sAdd,#sAddGuest,[data-srm],#snSave,#snDel,#sPickGo,#sPickCancel,#sPickOpen,[data-sinc],#sSave,#sClear,#sCtpAdd,[data-sctpdel],[data-sgoh],#sv9,#sv18,#sReopen,[data-sopenrow]'); if (!b) return;
+  const b=e.target.closest('[data-sopen],[data-snew],[data-sedit],#sMore,[data-stab],#sJoin,#sAdd,#sAddGuest,[data-srm],#snSave,#snDel,#sPickGo,#sPickCancel,#sPickOpen,[data-sinc],#sSave,#sClear,#sCtpAdd,[data-sctpdel],[data-sgoh],#sv9,#sv18,#sReopen,[data-sopenrow],#sgOn,#sgOff,#sgShare,#sgCopy'); if (!b) return;
   if (b.dataset.sopen){ if (S.sideId!==b.dataset.sopen){ S.sLbMode='all'; S.mPickOpen=false; S.mPick=null; } S.sideId=b.dataset.sopen; S.sTab = sideRound('sr:'+S.sideId)?.date===todayISO() ? (b.dataset.sscore ? 'score' : (S.sTab||'players')) : 'board'; S.sHole=1; S.sDraft=null; S.sPick=null; S.sOpenRow=null; return; }
   if (b.dataset.snew){ S.sEdit=null; return; }
   if (b.dataset.sedit){ S.sEdit=S.sideId; return; }
@@ -2991,10 +3034,10 @@ document.addEventListener('click', async e=>{
     if (!date || !course){ m.textContent='Enter the date and course.'; return; }
     const sk=Math.max(0,+$('#snSkins').value||0), gm=Math.max(0,+$('#snGame').value||0), g=games();
     const ed=S.sEdit?sideRound('sr:'+S.sEdit):null, id=ed?ed.id:`${date}-${Math.random().toString(36).slice(2,7)}`;
-    const doc={...(ed||{}), id, date, course, time:toHrs($('#snTime').value), teeBox:$('#snTee').value.trim(), buyIn:{skins:sk, ctp:gm, ctpShare:gm}, ...(ed?{}:{by:S.meFull||'', byPid:meId()||'', createdAt:new Date().toISOString()}), updatedAt:new Date().toISOString()};
+    const doc={...(ed||{}), ...(ed && ed.date!==date ? {gcode:null, gUntilMs:null} : {}), id, date, course, time:toHrs($('#snTime').value), teeBox:$('#snTee').value.trim(), buyIn:{skins:sk, ctp:gm, ctpShare:gm}, ...(ed?{}:{by:S.meFull||'', byPid:meId()||'', createdAt:new Date().toISOString()}), updatedAt:new Date().toISOString()};
     b.disabled=true; m.textContent='Saving…';
     try{ await S.db.doc('side/'+id).set(doc); S.side[id]=doc;
-      if (!ed && meId() && PBY[meId()]) await S.db.doc(`side/${id}/players/${meId()}`).set({pid:meId(), skins:true, ctp:true, addedBy:S.meFull||'', at:new Date().toISOString()});
+      if (!ed && meId() && PBY[meId()]) await S.db.doc(`side/${id}/players/${meId()}`).set({pid:meId(), name:sname(meId()), skins:true, ctp:true, addedBy:S.meFull||'', at:new Date().toISOString()});
       S.sideId=id; S.sEdit=null; S.sTab='players'; location.hash='#sround'; }
     catch(err){ m.textContent='Couldn’t save. Check your connection — or the database rules may need the side rounds block published.'; b.disabled=false; }
     return; }
@@ -3002,8 +3045,9 @@ document.addEventListener('click', async e=>{
     try{ sideSub(ed.id); for (const id of Object.keys(S.live['sr:'+ed.id]||{})) await sideRemovePlayer(ed, id); await S.db.doc('side/'+ed.id).delete(); delete S.side[ed.id]; S.sEdit=null; S.sideId=null; location.hash='#side'; }
     catch(err){ live$('snMsg').textContent=noWriteC; } return; }
   if (!r) return;
+  if (['sgOn','sgOff','sgShare','sgCopy'].includes(b.id)){ await guestLinkClick(b, r); return; }
   const addPl = async (pid, extra={}) => { const m=live$('sPlMsg');
-    try{ await S.db.doc(`side/${r.id}/players/${pid}`).set({pid, skins:true, ctp:true, addedBy:S.meFull||'', at:new Date().toISOString(), ...extra}); if (m) m.textContent=''; }
+    try{ await S.db.doc(`side/${r.id}/players/${pid}`).set({pid, ...(extra.guest?{}:{name:sname(pid)}), skins:true, ctp:true, addedBy:S.meFull||'', at:new Date().toISOString(), ...extra}); if (m) m.textContent=''; }
     catch(err){ if (m) m.textContent='Couldn’t add. Check your connection — or the database rules may need the side rounds block published.'; } };
   if (b.id==='sJoin'){ b.disabled=true; await addPl(meId()); }
   else if (b.id==='sAdd'){ const pid=$('#sAddWho').value; if (pid) await addPl(pid); }
@@ -3326,7 +3370,7 @@ window.bootDB = (db, prof, fbUser) => {
 /* ---------- Firebase: data + logins ---------- */
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import { initializeFirestore, collection, doc, onSnapshot, setDoc, deleteDoc, getDoc, getDocs, getDocFromCache, addDoc, query, orderBy, where, limit, increment } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
-import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut, sendPasswordResetEmail, createUserWithEmailAndPassword, sendEmailVerification } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
+import { getAuth, onAuthStateChanged, signInAnonymously, signInWithEmailAndPassword, signOut, sendPasswordResetEmail, createUserWithEmailAndPassword, sendEmailVerification } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 
 const firebaseConfig = {
   apiKey: "AIzaSyApcbnU40cR2YrDNGpZrhxqFmDkN4bfh2g",
@@ -3454,6 +3498,7 @@ gate.addEventListener('click', async e=>{
 
 let booted = false;
 async function start(user){
+  if (user && user.isAnonymous){ await signOut(auth); return; }   // left over from a guest scoring link: show the normal sign-in
   if (!user){ loginForm(); return; }
   const email=(user.email||'').toLowerCase();
   let prof=null;
@@ -3519,8 +3564,123 @@ async function publicView(key){
   if (!/^[a-z0-9]{8,40}$/.test(key)){ draw(); return; }
   onSnapshot(doc(fs, 'public/'+key), s => { snap = s.exists() ? s.data() : null; draw(); }, () => { snap = null; draw(); });
 }
+/* ---------- Guest scoring page (?gs=<round id>.<code>): no login, one side round only ----------
+   The guest's phone signs in anonymously and proves the link's code (side/<id>/gkeys/<uid>); the database rules then let it
+   read and score that round only, until the organizer turns the link off or the round's day ends. */
+async function guestView(param){
+  document.body.classList.add('pubmode'); hideGate();
+  const box = document.createElement('div'); box.id = 'pubview'; box.className = 'app'; document.body.prepend(box);
+  box.innerHTML = `<div class="topbar"><img src="3g-icon.png" alt="">Triple-G · Guest Scoring</div><main><div class="muted">Loading…</div></main>`;
+  const m = box.querySelector('main');
+  const cut = param.lastIndexOf('.'), rid = param.slice(0, cut), code = param.slice(cut+1);
+  let dead = false;
+  const off = () => { dead = true; m.innerHTML = `<section class="card"><h2>This scoring link isn’t active</h2><p>It may have been turned off, or the round’s day is over. Ask the round’s organizer for a new link.</p></section>`; };
+  if (cut < 1 || !/^[A-Za-z0-9-]{1,60}$/.test(rid) || !/^[a-z0-9]{16,40}$/.test(code)){ off(); return; }
+  try{
+    let user = auth.currentUser || await new Promise(res => { let un = null; un = onAuthStateChanged(auth, x => { if (un) un(); res(x); }); });
+    if (!user) user = (await signInAnonymously(auth)).user;
+    await setDoc(doc(fs, `side/${rid}/gkeys/${user.uid}`), { code, at: new Date().toISOString() });
+  }catch(e){ off(); return; }
+
+  const G = { r:null, P:{}, C:{}, pick:null, hole:1, draft:null, msg:'' };
+  const KEY = 'tgGuestPick:'+rid;
+  try{ const s = localStorage.getItem(KEY); if (s) G.pick = JSON.parse(s); }catch(e){}
+  const savePick = () => { try{ localStorage.setItem(KEY, JSON.stringify(G.pick)); }catch(e){} };
+  const pars = () => (G.r && Array.isArray(G.r.gPars) && G.r.gPars.length===18) ? G.r.gPars : null;
+  const PT = () => ({ albatross:8, eagle:6, birdie:4, par:2, bogey:1, double:0, worse:0, ...(G.r && G.r.gPts || {}) });
+  const pts = (g, par) => { const T=PT(), d=g-par; return d<=-3?T.albatross:d===-2?T.eagle:d===-1?T.birdie:d===0?T.par:d===1?T.bogey:d===2?T.double:T.worse; };
+  const tot = holes => { const P=pars(); let p=0,n=0,gross=0,toPar=0; Object.entries(holes||{}).forEach(([h,g])=>{ g=+g; if (g>0 && P){ p+=pts(g,P[h-1]); gross+=g; toPar+=g-P[h-1]; n++; } }); return {pts:p, thru:n, gross, toPar}; };
+  const nm = id => { const v=G.P[id]||{}; return v.guest ? `${v.first||''} ${String(v.last||'')[0]||''}.`.replace(/ \.$/,'').trim() : (v.name||'Player'); };
+  const ps = n => n==null ? '—' : n===0 ? 'E' : (n>0?'+':'')+n;
+  const MAX = 15, CTP_PAY = 4;
+  const day = d => new Date(d+'T12:00:00').toLocaleDateString('en-US', {weekday:'long', month:'short', day:'numeric'});
+  let pending = false;
+  const typing = () => { const a=document.activeElement; return a && box.contains(a) && (a.tagName==='SELECT' || (a.tagName==='INPUT' && a.type!=='checkbox')); };
+
+  const draw = () => {
+    if (dead) return;
+    if (typing()){ pending = true; return; }
+    pending = false;
+    const r = G.r, P = pars();
+    if (!r) { m.innerHTML = '<div class="muted">Loading…</div>'; return; }
+    let h = `<div class="pagehead"><h1 style="font-size:24px">${esc(r.course||'Side round')}</h1></div>
+      <div class="muted">${esc(day(r.date))}${r.teeBox?' · '+esc(r.teeBox)+' tees':''} · Triple-G side round · guest scoring</div>`;
+    if (!P){ m.innerHTML = h + '<section class="card">This course’s pars aren’t set up. Ask the organizer.</section>'; return; }
+    const ids = Object.keys(G.P).sort((a,b)=>nm(a).localeCompare(nm(b)));
+    const pick = (G.pick||[]).filter(id=>G.P[id]);
+    if (!G.pick || !pick.length){
+      const sel = new Set(G.sel||[]);
+      h += `<section class="card"><h2>Who are you scoring?</h2><div class="small muted">Pick up to 5 players in your group.</div><div class="list" style="margin-top:8px">
+        ${ids.length ? ids.map(id=>`<label class="li" style="grid-template-columns:auto 1fr;align-items:center"><input type="checkbox" data-gpk="${esc(id)}" ${sel.has(id)?'checked':''}><span class="name">${esc(nm(id))}</span></label>`).join('') : '<div class="muted small">No players in this round yet. Ask the organizer to add them.</div>'}
+        </div><button class="btn big" id="gGo" style="width:100%;margin-top:10px" ${sel.size?'':'disabled'}>Start scoring</button><div class="small" role="status">${esc(G.msg)}</div></section>`;
+    } else {
+      const hole = G.hole, par = P[hole-1];
+      if (!G.draft || G.draft.h!==hole){ G.draft = { h:hole, v:{} }; pick.forEach(id=>{ const g=G.P[id].holes&&G.P[id].holes[hole]; G.draft.v[id] = g ? +g : par; }); }
+      h += `<div class="small muted" style="margin:8px 0">Scoring: ${pick.map(id=>esc(nm(id))).join(', ')} · <button class="linkbtn" id="gChange">Change players</button></div>
+        <div class="row" style="flex-wrap:wrap;gap:4px;margin-bottom:8px">${P.map((p,i)=>{ const n=i+1, done=pick.every(id=>G.P[id].holes&&G.P[id].holes[n]); return `<button class="btn ${n===hole?'':'ghost'}" data-gh="${n}" style="padding:4px 0;min-width:36px" aria-label="Hole ${n}${done?', scored':''}">${n}${done?'✓':''}</button>`; }).join('')}</div>
+        <section class="card"><h2>Hole ${hole} · Par ${par}</h2><div class="list">
+        ${pick.map(id=>{ const g=G.draft.v[id]; return `<div class="li" style="grid-template-columns:1fr auto auto auto;align-items:center"><span class="name">${esc(nm(id))}</span>
+          <button class="btn ghost" data-ginc="${esc(id)}" data-by="-1" aria-label="One fewer for ${esc(nm(id))}" style="padding:6px 14px">−</button>
+          <b style="min-width:34px;text-align:center;font-size:22px">${g}</b>
+          <button class="btn ghost" data-ginc="${esc(id)}" data-by="1" aria-label="One more for ${esc(nm(id))}" style="padding:6px 14px">+</button></div>`; }).join('')}
+        </div><button class="btn big" id="gSave" style="width:100%;margin-top:10px">Save hole ${hole}</button><div class="small" role="status">${esc(G.msg)}</div></section>`;
+      if (par===3){
+        const par3 = P.map((p,i)=>p===3?i+1:0).filter(Boolean), pays = par3.indexOf(hole) < CTP_PAY;
+        const can = pick.filter(id=>G.P[id].ctp!==false);
+        const list = Object.values(G.C).filter(e=>e.hole===hole).sort((a,b)=>(a.ft*12+a.inch)-(b.ft*12+b.inch));
+        h += `<section class="card"><h2>Closest to the pin · hole ${hole}</h2>${pays?'':'<div class="small muted">No payout here: only the first 4 par 3s pay.</div>'}
+          ${list.map(e=>`<div class="li" style="grid-template-columns:1fr auto auto;align-items:center"><span>${esc(nm(e.pid))}</span><span>${e.ft}' ${e.inch}"</span><button class="xbtn" data-gcdel="${esc(hole+'_'+e.pid)}" aria-label="Remove ${esc(nm(e.pid))}">×</button></div>`).join('') || '<div class="small muted">No one yet.</div>'}
+          ${can.length?`<div class="row" style="margin-top:8px;flex-wrap:nowrap"><select id="gCtpWho" aria-label="Player" style="flex:1">${can.map(id=>`<option value="${esc(id)}">${esc(nm(id))}</option>`).join('')}</select>
+          <input type="number" id="gCtpFt" min="0" max="200" placeholder="ft" aria-label="Feet" style="width:64px"><input type="number" id="gCtpIn" min="0" max="11" placeholder="in" aria-label="Inches" style="width:56px"><button class="btn" id="gCtpAdd">Save</button></div>`:''}
+          <div class="small" id="gCtpMsg" role="status"></div></section>`;
+      }
+    }
+    const rows = ids.map(id=>({id, ...tot(G.P[id].holes)})).sort((a,b)=>(b.thru>0)-(a.thru>0) || a.toPar-b.toPar || nm(a.id).localeCompare(nm(b.id)));
+    h += `<section class="card"><h2>Leaderboard</h2><table><thead><tr><th>Player</th><th class="num">Thru</th><th class="num">To par</th><th class="num">Strokes</th></tr></thead><tbody>
+      ${rows.map(x=>`<tr><td>${esc(nm(x.id))}</td><td class="num">${x.thru||'—'}</td><td class="num">${x.thru?ps(x.toPar):'—'}</td><td class="num">${x.thru?x.gross:'—'}</td></tr>`).join('')}</tbody></table>
+      <div class="small muted" style="margin-top:6px">Compare with the paper card at 9 and 18. Skins, closest to the pin and payouts show on the round's main leaderboard.</div></section>`;
+    m.innerHTML = h;
+  };
+  box.addEventListener('focusout', () => setTimeout(() => { if (pending) draw(); }, 50));
+  box.addEventListener('change', e => { const c=e.target.closest('[data-gpk]'); if (!c) return;
+    const s = new Set(G.sel||[]); if (c.checked){ if (s.size>=5){ c.checked=false; G.msg='Up to 5 players.'; draw(); return; } s.add(c.dataset.gpk); } else s.delete(c.dataset.gpk);
+    G.sel=[...s]; G.msg=''; draw(); });
+  box.addEventListener('click', async e => {
+    const b = e.target.closest('#gGo,#gChange,[data-gh],[data-ginc],#gSave,#gCtpAdd,[data-gcdel]'); if (!b || dead) return;
+    const P = pars();
+    if (b.id==='gGo'){ G.pick=[...(G.sel||[])].slice(0,5); savePick(); G.hole = (()=>{ for (let n=1;n<=18;n++) if (!G.pick.every(id=>G.P[id]&&G.P[id].holes&&G.P[id].holes[n])) return n; return 18; })(); G.draft=null; G.msg=''; draw(); scrollTo(0,0); return; }
+    if (b.id==='gChange'){ G.sel=[...(G.pick||[])]; G.pick=null; savePick(); G.msg=''; draw(); return; }
+    if (b.dataset.gh){ G.hole=+b.dataset.gh; G.draft=null; G.msg=''; draw(); return; }
+    if (b.dataset.ginc){ const id=b.dataset.ginc; G.draft.v[id]=Math.max(1, Math.min(MAX, (+G.draft.v[id]||0)+(+b.dataset.by))); draw(); return; }
+    if (b.id==='gSave'){ const hole=G.hole, pick=(G.pick||[]).filter(id=>G.P[id]); b.disabled=true; G.msg='Saving…'; draw();
+      try{ for (const id of pick){ const v=G.P[id], g=G.draft.v[id], holes={...(v.holes||{}), [hole]:g}; if (v.holes && +v.holes[hole]===g) continue;
+          const t=tot(holes), d={...v, holes, pts:t.pts, thru:t.thru, gross:t.gross, toPar:t.toPar, at:new Date().toISOString(), by:'Guest link', byGuest:true};
+          if (hole<=9) delete d.v9; delete d.v18; delete d.final;
+          await setDoc(doc(fs, `side/${rid}/players/${id}`), JSON.parse(JSON.stringify(d))); }
+        const ctpNow = P[hole-1]===3 && pick.some(id=>G.P[id].ctp!==false && G.draft.v[id]<=3);
+        G.msg = ctpNow ? `Hole ${hole} saved. Enter closest-to-the-pin distances below, then tap the next hole.` : `Hole ${hole} saved.`;
+        if (!ctpNow && hole<18){ G.hole=hole+1; G.draft=null; G.msg += ` Now on hole ${G.hole}.`; }
+      }catch(err){ G.msg='Couldn’t save. Check your signal and try again. If it keeps failing, the link may have been turned off.'; }
+      draw(); return; }
+    if (b.id==='gCtpAdd'){ const pid=document.getElementById('gCtpWho').value, ft=document.getElementById('gCtpFt').value, inch=document.getElementById('gCtpIn').value||'0', msg=document.getElementById('gCtpMsg');
+      if (ft===''||!Number.isInteger(+ft)||+ft<0||+ft>200||!Number.isInteger(+inch)||+inch<0||+inch>11){ msg.textContent='Enter feet (0–200) and inches (0–11).'; return; }
+      document.activeElement && document.activeElement.blur && document.activeElement.blur();
+      try{ await setDoc(doc(fs, `side/${rid}/ctp/${G.hole}_${pid}`), {hole:G.hole, pid, ft:+ft, inch:+inch, by:'Guest link', at:new Date().toISOString()}); G.msg=`Saved ${nm(pid)} at ${ft}' ${inch}".`; }
+      catch(err){ G.msg='Couldn’t save the distance. Try again.'; }
+      draw(); return; }
+    if (b.dataset.gcdel){ try{ await deleteDoc(doc(fs, `side/${rid}/ctp/${b.dataset.gcdel}`)); }catch(err){ G.msg='Couldn’t remove it. Try again.'; draw(); } return; }
+  });
+  const fail = () => off();
+  onSnapshot(doc(fs, 'side/'+rid), s => { const r = s.exists() ? s.data() : null;
+    if (!r || r.gcode!==code || !(Date.now() < (r.gUntilMs||0))) { off(); return; } G.r = r; draw(); }, fail);
+  onSnapshot(collection(fs, `side/${rid}/players`), s => { const P={}; s.docs.forEach(d=>{ const v=d.data(); if (v && v.pid) P[v.pid]=v; }); G.P=P; draw(); }, fail);
+  onSnapshot(collection(fs, `side/${rid}/ctp`), s => { const C={}; s.docs.forEach(d=>{ const v=d.data(); if (v && v.pid && v.hole) C[v.hole+'_'+v.pid]=v; }); G.C=C; draw(); }, fail);
+}
+
 const PUBKEY = new URLSearchParams(location.search).get('lb');
+const GUESTKEY = new URLSearchParams(location.search).get('gs');
 if (PUBKEY !== null) publicView(PUBKEY);
+else if (GUESTKEY !== null) guestView(GUESTKEY);
 else onAuthStateChanged(auth, user => { if (booted && !user){ location.reload(); return; } start(user); });
 </script>
 
