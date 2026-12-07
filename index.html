@@ -561,7 +561,7 @@ V.home = () => {
       ${!pubP && playing.length+guestsToday().length?`<button class="linkbtn" id="whoNames">${S.whoList?'Hide names':'Show names'}</button>${S.whoList?`<div class="wholist">${[...playing.map(p=>p.id), ...guestsToday().map(g=>g.id)].sort((a,b)=>whoName(a).localeCompare(whoName(b))).map(id=>`<div><span class="av xs${(S.guestsIn||{})[id]?' g':''}">${avFace(id,whoName(id))}</span><span><b>${esc(whoName(id))}</b> <span class="muted small">${esc(whoSub(id))}</span></span></div>`).join('')}</div>`:''}`:''}
       ${meId() && S.dbStatus==='ready' && !photoOf(meId()) ? `<div class="small" style="margin:0 0 12px"><a href="#access">📷 Add your photo</a> <span class="muted">so the guys can spot you here</span></div>`:''}
       ${deadlineLine()}
-      <button class="btn" id="openCheckin" ${S.dbStatus==='ready'?'':'disabled'}>${!meId() ? 'Check In' : S.checkins[meId()] ? (isRegular(meId()) ? 'In ✓ · Can’t make it?' : 'Change my check-in') : (S.ciOut[meId()] ? 'Out this week · Change' : 'Check In')}</button>
+      <button class="btn" id="openCheckin" ${S.dbStatus==='ready'?'':'disabled'}>${ciLocked() ? 'Check-in closed · View' : !meId() ? 'Check In' : S.checkins[meId()] ? (isRegular(meId()) ? 'In ✓ · Can’t make it?' : 'Change my check-in') : (S.ciOut[meId()] ? 'Out this week · Change' : 'Check In')}</button>
     </section>
     <section class="card dues"><div class="ic">$</div><div>
       <h2>${yr} Annual Dues · $25</h2>
@@ -3171,10 +3171,13 @@ function computeCheckins(){
 // In/out deadline: Sunday 12:00 PM before the round (3G rule)
 function deadlineFor(date){ const d=D(date); const back=(d.getDay()+7)%7 || 7; d.setDate(d.getDate()-back); d.setHours(12,0,0,0); return d; }
 const pastDeadline = () => S.ciDate && new Date() > deadlineFor(S.ciDate);
+// Hard deadline (Dec 2026): after Sunday 12:00 PM members can't check in, check out, add/remove guests or change games for the Wednesday round. Leaders still can.
+const ciLocked = () => pastDeadline() && S.role!=='admin';
+const LOCK_MSG = 'Check-in closed Sunday at 12:00 PM. Contact a leader (Steve, Coach, Randy or Tiger) to be added or removed.';
 function deadlineLine(){ if (!S.ciDate) return ''; const na = autoRound() ? '' : `<div class="dl late"><b>Everyone must check in for this round.</b> Regulars are not automatically included this week.</div>`; return na + deadlineCore(); }
 function deadlineCore(){ const dl=deadlineFor(S.ciDate), ms=dl-new Date();
   const when = dl.toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'})+' at 12:00 PM';
-  if (ms<=0) return `<div class="dl late">In/out deadline passed (${when}). Changes now are marked <b>late</b>.</div>`;
+  if (ms<=0) return S.role==='admin' ? `<div class="dl late">In/out deadline passed (${when}). Check-in is closed to members; leaders can still make changes (marked <b>late</b>).</div>` : `<div class="dl late"><b>Check-in is closed.</b> The deadline was ${when}. Contact a leader (Steve, Coach, Randy or Tiger) to be added or removed.</div>`;
   const h=Math.floor(ms/3600000), m=Math.floor(ms%3600000/60000), left = h>=48 ? `${Math.floor(h/24)} days` : h>=1 ? `${h} hr ${m} min` : `${m} min`;
   return `<div class="dl">In/out deadline: <b>${when}</b> · ${left} left</div>`; }
 const isAdmin = () => S.role==='admin';
@@ -3243,7 +3246,7 @@ function drawPick(){
   const nr = nextRound(); $('#sheetTitle').textContent = nr ? `Check in · ${fmt(nr.date)} ${nr.course}` : 'Check in';
   const me = meId(), members = SEED.players.filter(p=>!p.guest && !p.inactive).sort((a,b)=>shortName(a.name).localeCompare(shortName(b.name)));
   const mine = guestsToday().filter(g=>g.host===me);
-  const ready = S.dbStatus==='ready';
+  const ready = S.dbStatus==='ready' && !ciLocked(), lk = ciLocked();
   const keepF=$('#gFirst')?.value||'', keepL=$('#gLast')?.value||'', foc=document.activeElement?.id;
   $('#ciMe').innerHTML = `${deadlineLine()}
     ${S.meLocked ? `<div class="small">Signed in as <b>${esc(PBY[me]?shortName(PBY[me].name):S.meFull)}</b></div>` : ''}<div class="row" ${S.meLocked?'hidden':''}><label for="ciWho" class="small" style="font-weight:700">I am</label><select id="ciWho" style="flex:1"><option value="">Choose your name…</option>${members.map(p=>`<option value="${p.id}"${p.id===me?' selected':''}>${esc(shortName(p.name))}</option>`).join('')}</select></div>
@@ -3253,13 +3256,15 @@ function drawPick(){
         : (isRegular(me) && S.ciOut[me] ? `<span><b>You're OUT this week</b>${S.ciOut[me]?.late?' <span class="pill bad">Late</span>':''}</span><button class="btn" id="ciIn" ${ready?'':'disabled'}>I'm back in</button>`
                          : `<span>You're not checked in yet.</span><button class="btn" id="ciIn" ${ready?'':'disabled'}>Check me in</button>`)}
         <div class="gline"><span class="small" style="font-weight:700">My games:</span>${gameChips('data-gm', me, S.checkins[me] || S.myGames || {skins:true,ctp:true})}</div></div>
+      ${lk ? `<div><div class="small" style="font-weight:700;margin:4px 0">Your guests</div>${mine.length?`<div class="list">${mine.map(g=>`<div class="li" style="grid-template-columns:auto 1fr;padding:6px 0"><span class="av sm g">${esc(initials(g.first+' '+g.last))}</span><span>${esc(g.first)} ${esc(g.last)}</span></div>`).join('')}</div>`:'<div class="muted small">No guests checked in.</div>'}</div>` : `
       <div><div class="small" style="font-weight:700;margin:4px 0">Your guests</div>
         ${mine.length?`<div class="list">${mine.map(g=>`<div class="li" style="grid-template-columns:auto 1fr auto;padding:6px 0"><span class="av sm g">${esc(initials(g.first+' '+g.last))}</span><span>${esc(g.first)} ${esc(g.last)}${gameChips('data-ggm', g.id, g)}</span><button class="xbtn" data-gout="${g.id}" aria-label="Remove ${esc(g.first)} ${esc(g.last)}">×</button></div>`).join('')}</div>`:'<div class="muted small">No guests added.</div>'}
         <div class="row" style="margin-top:6px;flex-wrap:nowrap"><input type="text" id="gFirst" placeholder="First name" aria-label="Guest first name" autocomplete="off" style="flex:1;min-width:0"><input type="text" id="gLast" placeholder="Last name" aria-label="Guest last name" autocomplete="off" style="flex:1;min-width:0"><button class="btn gold" id="gAdd" ${ready?'':'disabled'}>Add</button></div>
         <div class="small muted" style="margin-top:4px">Start typing a name. If he has played with us before, tap his name when it pops up.</div>
         <div class="gsug" id="gSug" aria-live="polite"></div>
         <div class="gline"><span class="small">New guest plays:</span><label class="small"><input type="checkbox" id="gSk" ${S.gNew?.skins===false?'':'checked'}> Skins</label><label class="small"><input type="checkbox" id="gCt" ${S.gNew?.ctp===false?'':'checked'}> CTP</label></div>
-      </div>` : '<div class="muted small">Pick your name to check yourself in and add guests.</div>'}`;
+      </div>`}` : '<div class="muted small">Pick your name to check yourself in and add guests.</div>'}`;
+  if (lk) $('#ciMe').querySelectorAll('.gchip').forEach(c=>c.disabled=true);
   if ($('#gFirst')){ $('#gFirst').value=keepF; $('#gLast').value=keepL; if (foc==='gFirst'||foc==='gLast') $('#'+foc).focus(); drawGuestSug('g'); }
 }
 async function toggleCheckin(pid, on){
@@ -3311,12 +3316,14 @@ async function addGuest(px='g'){
 }
 document.addEventListener('click', async e=>{
   const c=e.target.closest('[data-gm],[data-ggm]');
+  if (c && ciLocked()){ live$('ciMsg').textContent=LOCK_MSG; return; }
   if (c){ const [id,g] = (c.dataset.gm||c.dataset.ggm).split('|'); const on = c.getAttribute('aria-pressed')!=='true';
     if (c.dataset.gm){ const cur=S.checkins[id]; if (cur){ const nd={...cur, [g]:on, status:'in'}; delete nd.auto; delete nd._id; try{ await S.db.doc(`checkins/${S.ciDate}/players/${id}`).set(nd); }catch(err){ live$('ciMsg').textContent='Could not update games.'; } }
       else { S.myGames = {...(S.myGames||{skins:true,ctp:true}), [g]:on}; drawPick(); } }
     else { const cur=(S.guestsIn||{})[id]; if (cur){ try{ await S.db.doc(`checkins/${S.ciDate}/guests/${id}`).set({...cur, [g]:on}); }catch(err){ live$('ciMsg').textContent='Could not update games.'; } } }
     return; }
   const b=e.target.closest('#ciIn,#ciOut,#gAdd,#agAdd,button[data-gout]'); if (!b) return;
+  if (b.id!=='agAdd' && ciLocked()){ live$('ciMsg').textContent=LOCK_MSG; drawPick(); return; }
   const me=meId();
   if (b.id==='ciIn'){ await toggleCheckin(me, true); }
   else if (b.id==='ciOut'){ if (await toggleCheckin(me, false)) live$('ciMsg').textContent = isRegular(me) ? 'Got it — you’re marked out this week. You’ll be back in automatically next week.' : 'You have been removed from this week’s check-in.'; }
@@ -3329,7 +3336,7 @@ document.addEventListener('change', async e=>{ const t=e.target;
   else if (t.id==='gSk'||t.id==='gCt'){ S.gNew={skins:$('#gSk').checked, ctp:$('#gCt').checked}; }
   else if (t.id==='agHost'){ S.ag.host=t.value; }
   else if (t.id==='agSk'||t.id==='agCt'){ S.ag.skins=$('#agSk').checked; S.ag.ctp=$('#agCt').checked; }
-  else if (t.matches('input[type=checkbox][data-gout]') && !t.checked){ await removeGuest(t.dataset.gout); }
+  else if (t.matches('input[type=checkbox][data-gout]') && !t.checked){ if (ciLocked()){ live$('ciMsg').textContent=LOCK_MSG; drawPick(); return; } await removeGuest(t.dataset.gout); }
 });
 document.addEventListener('keydown', e=>{ if (e.key==='Enter' && (e.target.id==='gFirst'||e.target.id==='gLast')){ e.preventDefault(); $('#gAdd')?.click(); }
   if (e.key==='Enter' && (e.target.id==='agFirst'||e.target.id==='agLast')){ e.preventDefault(); $('#agAdd')?.click(); } });
