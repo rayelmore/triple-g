@@ -924,29 +924,33 @@ function back(){ return '<a href="#more" class="small">← More</a>'; }
 function docsOf(snap){ return (snap.docs||snap||[]).map(d => typeof d.data==='function' ? Object.assign({_id:d.id}, d.data()) : d); }
 
 /* ---- Courses, pars & Stableford points ---- */
-// Hole pars gathered from public scorecards (Nov 2026). "v" = two or more sources agree; "1" = one source / inferred; leadership can correct any course in Courses.
+// Hole pars, stroke index (hcp, 1 = hardest) and tee rating/slope from GHIN (Dec 7, 2026), using the tee 3G plays:
+// Blue, or the tee nearest 5,900–6,152 yds when there is no Blue. Leadership can still correct pars in Course Pars.
 const COURSE_SEED = {
-  'bloomingdale':     {name:'Bloomingdale Golfers Club', pars:null},
-  'chichi':           {name:'Chi Chi Rodriguez Golf Club', pars:null},
-  'clearwater':       {name:'Clearwater Country Club', pars:[4,4,4,4,4,3,4,5,4, 4,3,4,5,5,4,3,4,4], src:'v'},
-  'clevelandheights': {name:'Cleveland Heights (Azalea/Camelia)', pars:[4,3,4,4,4,5,4,5,3, 4,4,4,4,5,4,4,3,4], src:'v'},
-  'crescentoaks':     {name:'Crescent Oaks Country Club', pars:[4,5,3,4,4,5,3,4,4, 5,3,4,4,4,5,4,3,4], src:'v'},
-  'cypresscreek':     {name:'Golf Club at Cypress Creek', pars:[4,4,4,5,4,3,5,3,4, 4,4,4,3,5,4,4,3,5], src:'v'},
-  'diamondhill':      {name:'Diamond Hill Golf Club', pars:null},
-  'eagleslakes':      {name:'The Eagles – Lakes', pars:[5,4,4,5,4,3,4,3,4, 5,4,3,4,4,4,4,3,5], src:'v'},
-  'foxhollow':        {name:'Fox Hollow Golf Club', pars:[4,4,4,5,3,4,4,3,4, 4,5,3,4,4,5,3,4,4], src:'v'},
-  'heritageharbor':   {name:'Heritage Harbor (Lutz)', pars:[4,4,3,4,5,4,3,5,4, 5,4,4,4,3,5,3,4,4], src:'v'},
-  'heritagebradenton':{name:'Heritage Harbour (Bradenton)', pars:[4,4,5,3,4,5,4,3,5, 3,4,3,5,3,4,5,3,4], src:'v'},
-  'hernandooaks':     {name:'Hernando Oaks', pars:[4,4,3,5,4,4,3,5,4, 4,3,4,4,4,5,3,4,5], src:'v'},
-  'huntingtonhills':  {name:'Huntington Hills', pars:[4,4,4,3,5,3,5,4,4, 5,3,4,4,3,5,4,4,4], src:'1'},
-  'lexingtonoaks':    {name:'Lexington Oaks', pars:null},
-  'macdill':          {name:'MacDill AFB (South)', pars:null},
-  'rogerspark':       {name:'Rogers Park', pars:[5,4,4,4,4,3,4,3,5, 4,4,3,4,5,3,4,4,4], src:'v'},
-  'saddlebrook':      {name:'Saddlebrook', pars:null},
-  'shermanhills':     {name:'Sherman Hills', pars:[4,3,5,4,4,5,3,4,4, 4,4,4,3,4,5,3,4,5], src:'1'},
-  'summerfield':      {name:'Summerfield Crossings', pars:[4,3,5,4,4,4,4,3,5, 4,4,3,4,4,3,4,4,5], src:'v'},
-  'timbergreens':     {name:'Timber Greens', pars:[4,3,4,4,4,5,4,3,4, 3,4,5,3,5,4,4,4,4], src:'1'},
-  'westchase':        {name:'Westchase Golf Club', pars:[4,5,3,4,4,4,3,5,4, 5,3,4,5,4,3,4,4,4], src:'v'}
+  'bloomingdale': {name:'Bloomingdale Golfers Club', pars:[4,4,3,5,4,4,3,4,5, 4,4,4,3,5,4,5,3,4], hcp:[7,3,13,9,11,1,17,5,15, 4,8,10,14,12,2,16,18,6], tee:{name:'Blue', rating:71.7, slope:136, par:72, yards:6632}, src:'ghin'},
+  'chichi': {name:'Chi Chi Rodriguez Golf Club', pars:[5,4,3,4,4,3,4,3,4, 4,3,4,5,4,3,4,3,5], hcp:[7,15,13,5,17,11,9,1,3, 8,16,2,12,18,14,10,6,4], tee:{name:'Blue', rating:66.3, slope:115, par:69, yards:5313}, src:'ghin'},
+  'clearwater': {name:'Clearwater Country Club', pars:[4,3,4,5,5,4,3,4,4, 4,4,4,4,4,3,4,5,4], hcp:[17,3,1,7,13,5,9,15,11, 16,2,14,10,18,8,4,6,12], tee:{name:'Blue', rating:71.2, slope:134, par:72, yards:6197}, src:'ghin'},
+  'clevelandheights': {name:'Cleveland Heights (Azalea/Camelia)', pars:[4,3,4,4,4,5,4,5,3, 4,4,4,4,5,4,4,3,4], hcp:[9,17,11,13,3,5,7,1,15, 14,8,12,4,2,10,6,18,16], tee:{name:'Blue', rating:71.2, slope:124, par:72, yards:6485}, src:'ghin'},
+  'crescentoaks': {name:'Crescent Oaks Country Club', pars:[4,5,3,4,4,5,3,4,4, 5,3,4,4,4,5,4,3,4], hcp:[3,7,11,13,15,5,17,1,9, 8,14,2,18,12,10,6,16,4], tee:{name:'Blue', rating:70.1, slope:128, par:72, yards:6258}, src:'ghin'},
+  'cypresscreek': {name:'Golf Club at Cypress Creek', pars:[4,4,4,5,4,3,5,3,4, 4,4,4,3,5,4,4,3,5], hcp:[11,1,15,5,3,17,7,9,13, 12,14,4,18,16,2,8,10,6], tee:{name:'Blue', rating:71.6, slope:134, par:72, yards:6282}, src:'ghin'},
+  'diamondhill': {name:'Diamond Hill Golf Club', pars:[4,5,3,4,4,3,4,4,5, 4,4,3,5,4,3,4,5,4], hcp:[15,7,5,13,11,9,17,3,1, 16,6,14,2,8,4,10,18,12], tee:{name:'Blue', rating:70.8, slope:131, par:72, yards:6469}, src:'ghin'},
+  'eagleslakes': {name:'The Eagles – Lakes', pars:[5,4,4,5,4,3,4,3,4, 5,4,3,4,4,4,4,3,5], hcp:[15,7,17,11,9,5,3,13,1, 12,6,18,14,2,4,8,16,10], tee:{name:'Blue', rating:73.6, slope:135, par:72, yards:6658}, src:'ghin'},
+  'foxhollow': {name:'Fox Hollow Golf Club', pars:[4,4,4,5,3,4,4,3,4, 4,5,3,4,4,5,3,4,4], hcp:[13,11,1,9,17,5,3,15,7, 14,6,16,12,2,10,18,8,4], tee:{name:'Blue', rating:73.7, slope:140, par:71, yards:6757}, src:'ghin'},
+  'heritagebradenton': {name:'Heritage Harbour (Bradenton)', pars:[4,4,5,3,4,5,4,3,5, 3,4,3,5,3,4,5,3,4], hcp:[9,5,15,13,1,17,3,11,7, 6,18,14,16,12,2,8,10,4], tee:{name:'Black', rating:70.4, slope:127, par:71, yards:6140}, src:'ghin'},
+  'heritageharbor': {name:'Heritage Harbor (Lutz)', pars:[4,4,3,4,5,4,3,5,4, 5,4,4,4,3,5,3,4,4], hcp:[12,14,18,6,4,8,16,2,10, 3,11,5,7,15,1,17,13,9], tee:{name:'Blue', rating:69.5, slope:121, par:72, yards:6007}, src:'ghin'},
+  'hernandooaks': {name:'Hernando Oaks', pars:[4,4,3,5,4,4,3,5,4, 4,3,4,4,4,5,3,4,5], hcp:[9,1,15,7,3,17,13,11,5, 4,14,10,6,8,16,18,2,12], tee:{name:'Blue', rating:71.2, slope:132, par:72, yards:6457}, src:'ghin'},
+  'huntingtonhills': {name:'Huntington Hills', pars:[4,4,4,3,5,3,5,4,4, 5,3,4,4,3,5,4,4,4], hcp:[15,3,1,13,7,11,9,17,5, 8,10,2,4,14,6,12,18,16], tee:{name:'Blue', rating:68.6, slope:121, par:72, yards:6018}, src:'ghin'},
+  'lexingtonoaks': {name:'Lexington Oaks', pars:[4,3,4,5,3,5,4,4,4, 4,4,4,3,5,4,4,3,5], hcp:[15,9,11,1,17,5,7,3,13, 8,2,16,18,6,4,14,12,10], tee:{name:'Blue', rating:69.9, slope:131, par:72, yards:6073}, src:'ghin'},
+  'macdill': {name:'MacDill AFB – Bay Palms (South)', pars:[4,4,3,4,4,4,3,4,5, 4,4,4,3,5,5,3,5,4], hcp:[4,11,14,17,1,18,16,8,12, 2,5,9,7,3,13,10,6,15], tee:{name:'Blue', rating:72.9, slope:126, par:72, yards:6820}, src:'ghin'},
+  'rogerspark': {name:'Rogers Park', pars:[5,4,4,4,4,3,4,3,5, 4,4,3,4,5,3,4,4,4], hcp:[5,11,13,1,7,17,3,15,9, 12,16,8,10,2,18,14,4,6], tee:{name:'Blue', rating:70.5, slope:123, par:71, yards:6323}, src:'ghin'},
+  'saddlebrook': {name:'Saddlebrook', pars:null},
+  'saddlebrookcypresspine': {name:'Saddlebrook (Cypress/Pine)', pars:[4,4,3,4,5,4,4,3,4, 4,4,3,4,4,4,5,3,5], hcp:[7,13,17,1,9,11,5,15,3, 10,12,14,18,2,8,4,16,6], tee:{name:'Blue', rating:72.9, slope:140, par:71, yards:6664}, src:'ghin'},
+  'saddlebrookoakcypress': {name:'Saddlebrook (Oak/Cypress)', pars:[4,4,3,5,4,3,5,4,4, 4,4,3,4,5,4,4,3,4], hcp:[7,13,17,9,1,15,3,11,5, 8,14,18,2,10,12,6,16,4], tee:{name:'Blue', rating:73.4, slope:137, par:71, yards:6613}, src:'ghin'},
+  'saddlebrookpineoak': {name:'Saddlebrook (Pine/Oak)', pars:[4,4,3,4,4,4,5,3,5, 4,4,3,5,4,3,5,4,4], hcp:[9,11,13,17,1,7,3,15,5, 8,14,18,10,2,16,4,12,6], tee:{name:'Blue', rating:73.7, slope:138, par:72, yards:6705}, src:'ghin'},
+  'shermanhills': {name:'Sherman Hills', pars:[4,3,5,4,4,5,3,4,4, 4,4,4,3,4,5,3,4,5], hcp:[2,18,8,10,14,4,16,12,6, 9,7,17,15,1,13,3,5,11], tee:{name:'Blue', rating:69.6, slope:119, par:72, yards:6127}, src:'ghin'},
+  'summerfield': {name:'Summerfield Crossings', pars:[4,3,5,4,4,4,4,3,5, 4,4,3,4,4,3,4,4,5], hcp:[13,17,1,9,3,11,5,15,7, 14,6,18,8,10,16,12,2,4], tee:{name:'Gold', rating:71.0, slope:133, par:71, yards:6269}, src:'ghin'},
+  'timbergreens': {name:'Timber Greens', pars:[4,3,4,4,4,5,4,3,4, 3,4,5,3,5,4,4,4,4], hcp:[9,11,7,17,3,5,13,15,1, 14,16,4,18,8,10,2,12,6], tee:{name:'Green', rating:68.3, slope:122, par:71, yards:5823}, src:'ghin'},
+  'westchase': {name:'Westchase Golf Club', pars:[4,5,3,4,4,4,3,5,4, 5,3,4,5,4,3,4,4,4], hcp:[13,5,9,15,1,7,17,11,3, 6,14,8,16,12,18,4,2,10], tee:{name:'Clifton', rating:69.6, slope:130, par:72, yards:5923}, src:'ghin'}
 };
 const cnorm = x => String(x||'').toLowerCase().replace(/[^a-z0-9]/g,'');
 function courseExact(name){
@@ -974,9 +978,12 @@ function courseInfoK(k, name){
   const db = S.courses[k];
   const seed = COURSE_SEED[k] || {name: (db && db.name) || name, pars:null};
   const nm = (db && db.name) || seed.name;
-  if (db && Array.isArray(db.pars) && db.pars.length===18) return {key:k, name:nm, pars:db.pars, src:'club', by:db.by};
+  if (db && Array.isArray(db.pars) && db.pars.length===18) return {key:k, name:nm, pars:db.pars, hcp:(Array.isArray(db.hcp)&&db.hcp.length===18)?db.hcp:seed.hcp||null, tee:db.tee||seed.tee||null, src:'club', by:db.by};
   return {key:k, ...seed, name:nm};
 }
+// Course handicap (WHS) and strokes received per hole, for future net games. Not used by 3G's gross scoring.
+function courseHcp(index, tee){ if (index==null || !tee) return null; return Math.round(index*tee.slope/113 + (tee.rating - tee.par)); }
+function strokesOnHole(ch, si){ if (ch==null || !si) return 0; const a=Math.abs(ch); const n=Math.floor(a/18) + ((a%18)>=si ? 1 : 0); return ch<0 ? -n : n; }
 const PT_KEYS = [['albatross','Double eagle'],['eagle','Eagle'],['birdie','Birdie'],['par','Par'],['bogey','Bogey'],['double','Double bogey'],['worse','Triple or worse']];
 // 3G scale confirmed by Ray (Nov 6, 2026): double eagle 8, eagle 6, birdie 4, par 2, bogey 1, double bogey 0 (triple or worse 0).
 const PT_DEFAULT = {albatross:8, eagle:6, birdie:4, par:2, bogey:1, double:0, worse:0, confirmed:true};
