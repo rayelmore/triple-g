@@ -1952,6 +1952,7 @@ V.admsched = () => {
     return `<div class="grp amform"><h3>${r?'Edit '+fmt(r.date,{weekday:'short',month:'short',day:'numeric'}):'New round'}</h3><div class="form">
       <div class="row" style="flex-wrap:nowrap"><label style="flex:1">Date<input type="date" id="asDate" value="${r?r.date:''}"></label><label style="flex:1">First tee time<input type="time" id="asTime" value="${r?fromHrs(r.time):'08:00'}"></label></div>
       <label>Course<input type="text" id="asCourse" list="asCourses" value="${esc(r?.course||'')}" autocomplete="off"><datalist id="asCourses">${knownCourses().map(c=>`<option value="${esc(c)}">`).join('')}</datalist></label>
+      ${r&&r.course&&!courseInfo(r.course).pars?`<div class="small" style="color:var(--bad,#c0392b)">No hole pars on file for “${esc(r.course)}”. Pick a course from the list, or ask Ray to add it.</div>`:''}
       <div class="row" style="flex-wrap:nowrap"><label style="flex:1">Tee times booked<input type="number" id="asTee" min="1" max="20" value="${r?.teeTimes??''}" inputmode="numeric"></label></div>
       <label>Tee box <span class="muted">(leave blank unless the course moves tees)</span><input type="text" id="asBox" value="${esc(r?.teeBox||'')}" placeholder="e.g. Whites, Green par 5s" autocomplete="off"></label>
       <label>Notes (booking contact, rate…)<input type="text" id="asNotes" value="${esc((r?.notes||'').replace(/^Cancelled( – )?/i,''))}" autocomplete="off"></label>
@@ -1962,9 +1963,10 @@ V.admsched = () => {
   return `<main><a href="#admin" class="small">← Admin</a><div class="pagehead"><h1>Schedule</h1><button class="btn gold" id="asNew">+ Add round</button></div>${dbNote()}
   ${ed==='new'?form('new'):''}
   <div class="seg" role="group" aria-label="Show"><button data-aspast="0" aria-pressed="${!past}">Upcoming</button><button data-aspast="1" aria-pressed="${past}">Past</button></div>
+  ${(()=>{ if(past) return ''; const miss=rows.filter(r=>!isCancelled(r)&&!courseInfo(r.course).pars); return miss.length?`<div class="banner">${miss.length===1?'1 upcoming round is':miss.length+' upcoming rounds are'} at a course with no hole pars on file (marked <b>No pars</b>), so ${miss.length===1?'it':'they'} can’t be scored hole by hole. Check the course name matches one in the list, or ask Ray to add the course.</div>`:''; })()}
   <section class="card" style="padding:4px 16px"><div class="list">
   ${(past?[...rows].reverse():rows).map(r=>`<div><div class="li" style="grid-template-columns:auto 1fr auto"><div class="datebox sm"><b>${fmt(r.date,{day:'numeric'})}</b><span>${fmt(r.date,{month:'short'})}</span></div>
-    <div><div class="name">${esc(r.course)}${isCancelled(r)?' <span class="pill bad">Cancelled</span>':''}${r.noAuto?' <span class="pill warn">No auto list</span>':''}</div><div class="small muted">${fmt(r.date,{weekday:'short'})} · ${fmtTee(r.time)}${r.teeTimes?` · ${r.teeTimes} tee times`:''}${teeBoxTxt(r)}${r.notes&&!isCancelled(r)?` · ${esc(r.notes)}`:''}</div></div>
+    <div><div class="name">${esc(r.course)}${isCancelled(r)?' <span class="pill bad">Cancelled</span>':''}${r.noAuto?' <span class="pill warn">No auto list</span>':''}${!past&&!isCancelled(r)&&!courseInfo(r.course).pars?' <span class="pill bad">No pars</span>':''}</div><div class="small muted">${fmt(r.date,{weekday:'short'})} · ${fmtTee(r.time)}${r.teeTimes?` · ${r.teeTimes} tee times`:''}${teeBoxTxt(r)}${r.notes&&!isCancelled(r)?` · ${esc(r.notes)}`:''}</div></div>
     <button class="btn ghost" data-asedit="${r.date}" style="padding:6px 12px">Edit</button></div>${ed===r.date?form(r.date):''}</div>`).join('') || '<div class="li"><span class="muted">No rounds.</span></div>'}
   </div></section></main>`;
 };
