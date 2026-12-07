@@ -725,12 +725,16 @@ V.standings = () => {
 };
 V.schedule = () => {
   const t=todayISO(), have=new Set(allRounds().map(r=>r.date));
-  return `<main><div class="pagehead"><h1>Schedule</h1></div>
-  <div class="card" style="padding:4px 16px"><div class="list">
-  ${SEED.schedule.map(r=>{ const st = /closed|cancel/i.test(r.notes)&&!have.has(r.date)?'<span class="pill bad">Cancelled</span>':have.has(r.date)?'<span class="pill good">Scored</span>':r.date<t?'<span class="pill neutral">No scores</span>':'<span class="pill neutral">Upcoming</span>';
+  // Upcoming first (soonest at top), then past rounds (most recent first).
+  const up=SEED.schedule.filter(r=>r.date>=t).sort((a,b)=>a.date.localeCompare(b.date));
+  const past=SEED.schedule.filter(r=>r.date<t).sort((a,b)=>b.date.localeCompare(a.date));
+  const row = r=>{ const st = /closed|cancel/i.test(r.notes)&&!have.has(r.date)?'<span class="pill bad">Cancelled</span>':have.has(r.date)?'<span class="pill good">Scored</span>':r.date<t?'<span class="pill neutral">No scores</span>':'<span class="pill neutral">Upcoming</span>';
     return `<div class="li"><span class="datebox" style="width:52px;height:52px;border-radius:10px;border-width:1.5px;color:var(--green-2)"><b style="font-size:20px">${D(r.date).getDate()}</b><span style="color:var(--muted);font-size:11px;margin:0">${fmt(r.date,{month:'short'}).toUpperCase()}</span></span>
-    <div><div class="name">${esc(r.course)}</div><div class="small muted">${fmtTee(r.time)} · ${r.teeTimes??'?'} tee times${teeBoxTxt(r)}</div>${r.notes?`<div class="small muted">${esc(r.notes)}</div>`:''}</div>${st}</div>`; }).join('')}
-  </div></div></main>`;
+    <div><div class="name">${esc(r.course)}</div><div class="small muted">${fmtTee(r.time)} · ${r.teeTimes??'?'} tee times${teeBoxTxt(r)}</div>${r.notes?`<div class="small muted">${esc(r.notes)}</div>`:''}</div>${st}</div>`; };
+  return `<main><div class="pagehead"><h1>Schedule</h1></div>
+  <section class="card"><h2>Upcoming</h2><div class="list">${up.length?up.map(row).join(''):'<div class="muted small">No upcoming rounds on the schedule yet.</div>'}</div></section>
+  ${past.length?`<section class="card"><h2>Past rounds</h2><div class="list">${past.map(row).join('')}</div></section>`:''}
+  </main>`;
 };
 V.scorekeeper = () => {
   const pend = pendingRound(); const d = S.skDate || (pend? pend.date : todayISO());
