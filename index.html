@@ -740,14 +740,16 @@ V.scorekeeper = () => {
   const pend = pendingRound(); const d = S.skDate || (pend? pend.date : todayISO());
   const sch = SEED.schedule.find(r=>r.date===d);
   const course = S.skCourse ?? (S.dbRounds[d]?.course || sch?.course || '');
-  const draft = S.skDraft || (S.skDraft = {...(S.dbRounds[d]?.scores||{})});
+  // Start from the scores already on file for this date (app round, or the old spreadsheet's), so adding one score never wipes the rest.
+  const onFile = () => { if (S.dbRounds[d]) return {...(S.dbRounds[d].scores||{})}; const m={}; SEED.players.forEach(p=>{ const v=(p.scores||{})[d]; if (v!==undefined && v!==null && v!=='') m[p.id]=v; }); return m; };
+  const draft = S.skDraft || (S.skDraft = onFile());
   const q=(S.skq||'').toLowerCase();
   const R = ROSTER().filter(p=>!p.guest || p.st.rounds).sort((a,b)=>shortName(a.name).localeCompare(shortName(b.name)));
   const n = Object.values(draft).filter(v=>v!==undefined && v!=='').length;
   const status = S.dbStatus==='ready' ? '' : S.dbStatus==='connecting' ? '<div class="banner">Connecting to the shared scorebook…</div>' : '<div class="banner">Not connected. Check your internet and reload.</div>';
   return `<main><div class="pagehead"><h1>Scorekeeper</h1><span class="muted small">${n} entered</span></div>${status}
   <div class="card"><div class="row"><label for="skDate">Date</label><input type="date" id="skDate" value="${d}"><label for="skCourse">Course</label><input type="text" id="skCourse" value="${esc(course)}"></div>
-  <div class="small muted" style="margin-top:8px">${SEED.rounds.some(r=>r.date===d)&&!S.dbRounds[d]?'Already in the spreadsheet data. Saving replaces it for this date.':S.dbRounds[d]?'Editing a round saved in the app.':sch?`On the schedule: ${esc(sch.course)}`:'Not on the schedule.'}</div></div>
+  <div class="small muted" style="margin-top:8px">${SEED.rounds.some(r=>r.date===d)&&!S.dbRounds[d]?'From the old spreadsheet. The scores on file are filled in below. Add or change scores, then Save.':S.dbRounds[d]?'Editing a round saved in the app.':sch?`On the schedule: ${esc(sch.course)}`:'Not on the schedule.'}</div></div>
   <input type="search" id="skq" value="${esc(S.skq||'')}" placeholder="Find a player" aria-label="Find a player">
   <div class="card" style="padding:4px 16px"><div class="list">
   ${R.filter(p=>!q||p.name.toLowerCase().includes(q)).map(p=>`<div class="li">${avatar(p,true)}<label for="sk_${p.id}" class="name">${esc(shortName(p.name))}</label>
