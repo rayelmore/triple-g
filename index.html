@@ -708,7 +708,7 @@ V.results = () => {
   </div></div>${payoutsHTML(r.date, rows)}</main>`;
 };
 V.standings = () => {
-  const min = S.minR ?? 5;
+  const min = S.minR ?? 1;
   const R = ROSTER().filter(p=>p.st.rounds>=min);
   const cols = [
     {key:'name', label:'Player', val:p=>shortName(p.name)},
