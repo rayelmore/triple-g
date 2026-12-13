@@ -424,7 +424,9 @@ const fmt = (iso,o={month:'short',day:'numeric'}) => D(iso).toLocaleDateString('
 const initials = n => { const w = n.replace(/\(.*?\)|["?]/g,' ').trim().split(/\s+/).filter(Boolean); return ((w[0]||'?')[0] + (w.length>1 ? w[w.length-1][0] : '')).toUpperCase(); };
 const nick = n => { const m = n.match(/\(([^)]+)\)/); return m ? m[1] : ''; };
 const shortName = n => n.replace(/\s*\(.*?\)\s*/g,' ').replace(/\s+/g,' ').trim();
-const key = n => { const w = shortName(n).toLowerCase().replace(/[^a-z ]/g,'').split(' ').filter(Boolean); return w.length ? w[0]+' '+w[w.length-1] : ''; };
+// NAME_FIX: the dues sheet spells some members differently from the member list; both spellings match the same person
+const NAME_FIX = { 'anthoine corpening':'antoine corpening' };
+const key = n => { const w = shortName(n).toLowerCase().replace(/[^a-z ]/g,'').split(' ').filter(Boolean); const k = w.length ? w[0]+' '+w[w.length-1] : ''; return NAME_FIX[k] || k; };
 
 /* ---------- data ---------- */
 function allRounds(){
@@ -456,6 +458,7 @@ function stats(p){
 }
 const ROSTER = () => SEED.players.map(p => ({...p, st:stats(p)}));
 // a member listed twice in the dues sheet (e.g. Anthoine "Moe" / "Moe C" Corpening) becomes one row, keeping every year he paid
+SEED.membership.forEach(m=>{ m.name = String(m.name||'').replace(/\bAnthoine\b/, 'Antoine'); });   // the member list's spelling
 (()=>{ const first={}; SEED.membership = SEED.membership.filter(x=>{ const k=key(x.name), f=first[k]; if (!f){ first[k]=x; return true; }
   Object.keys(x).forEach(f2=>{ if (f2!=='name' && x[f2]!=null && f[f2]==null) f[f2]=x[f2]; }); return false; }); })();
 const DUES = (()=>{ const m={}; SEED.membership.forEach(x=>{ const k=key(x.name); if (!m[k]) m[k] = x; }); return m; })();
@@ -463,7 +466,9 @@ function duesFor(p){ return DUES[key(p.name)] || null; }
 /* Honorary members keep full membership but owe no dues: they're left out of the paid/unpaid counts (set by leaders in Admin → Members) */
 const honList = () => SEED.players.filter(p=>p.honorary && !p.guest && !p.inactive);
 const isHon = name => { const k=key(name); return honList().some(p=>key(p.name)===k); };
-const duesPayers = () => SEED.membership.filter(m=>!isHon(m.name));
+// rows made only from app entries with no payment in any year (e.g. a test name, or an entry later marked unpaid) aren't listed
+const duesEmpty = m => m._app && !Object.keys(m).some(k=>/^y20\d\d$/.test(k) && +m[k]>0);
+const duesPayers = () => SEED.membership.filter(m=>!isHon(m.name) && !duesEmpty(m));
 const honNote = () => { const h=honList(); return h.length ? `<div class="small muted" style="margin-top:6px">🎖️ Honorary member${h.length>1?'s':''} (no dues): ${h.map(p=>esc(shortName(p.name))).join(', ')}</div>` : ''; };
 function teeHour(t){ const m = String(t||'').match(/(\d{1,2})(\d{2})/); return m ? [+m[1], +m[2]] : [8,0]; }
 function fmtTee(t){ const [h,m] = teeHour(t); const ap = h>=12?'PM':'AM'; return `${((h+11)%12)+1}:${String(m).padStart(2,'0')} ${ap}`; }
@@ -788,7 +793,7 @@ const TF_REASONS = ['Rounding leftovers','Unclaimed winnings','Guest fees','Dona
 S.treas = {};
 function treasuryTotals(){
   let dues = 0;
-  Object.values(S.duesPay||{}).forEach(d=>{ if (!d || !d.name || !d.year) return; const row = DUES[key(d.name)], o = row && DUES_ORIG.get(row);
+  Object.values(S.duesPay||{}).forEach(d=>{ if (!d || !d.name || !d.year || !duesDocApplies(d)) return; const row = DUES[key(d.name)], o = row && DUES_ORIG.get(row);
     dues += (+d.amount||0) - (+(o && o['y'+d.year])||0); });
   const funds = Object.values(S.treas||{}).reduce((a,t)=>a+(+t.amount||0),0);
   return { dues: Math.round(dues*100)/100, funds: Math.round(funds*100)/100 };
@@ -845,11 +850,14 @@ const DUES_ORIG = new WeakMap();
 const DUES_FEE = 25;
 const duesId = (name, y) => key(name).replace(/ /g,'-') + '_' + y;
 const mdy = iso => { const m=String(iso||'').match(/^(\d{4})-(\d\d)-(\d\d)$/); return m ? `${m[2]}/${m[3]}/${m[1]}` : ''; };
+// An app entry counts unless it is an "unpaid" entry saved under another spelling of a member the sheet already has
+// (those are leftovers from the duplicate-name mix-up, e.g. Antoine / Anthoine Corpening, and must not undo a sheet payment).
+function duesDocApplies(d){ if (+d.amount>0) return true; const row = SEED.membership.find(x=>!x._app && key(x.name)===key(d.name)); return !row || row.name===d.name; }
 function applyDues(){
   SEED.membership = SEED.membership.filter(m=>!m._app);
   SEED.membership.forEach(m=>{ const o=DUES_ORIG.get(m); if (o) Object.assign(m,o); });
   Object.values(S.duesPay||{}).forEach(d=>{
-    if (!d || !d.name || !d.year) return;
+    if (!d || !d.name || !d.year || !duesDocApplies(d)) return;
     const k=key(d.name); let m=SEED.membership.find(x=>key(x.name)===k);
     if (!m){ m={name:d.name, _app:true}; SEED.membership.push(m); }
     if (!DUES_ORIG.has(m)) DUES_ORIG.set(m, {});
@@ -862,7 +870,7 @@ function applyDues(){
   Object.keys(DUES).forEach(k=>delete DUES[k]); SEED.membership.forEach(x=>{ const k=key(x.name); if (!DUES[k]) DUES[k]=x; });
 }
 function dpNames(){
-  const m=new Map(); SEED.membership.forEach(x=>m.set(key(x.name), x.name));
+  const m=new Map(); SEED.membership.forEach(x=>{ if (!duesEmpty(x)) m.set(key(x.name), x.name); });
   Object.values(PBY).forEach(p=>{ if (!p.guest && !p.inactive && !m.has(key(p.name))) m.set(key(p.name), p.name); });
   return [...m.values()].sort((a,b)=>shortName(a).localeCompare(shortName(b)));
 }
