@@ -1752,6 +1752,9 @@ function mailCard(d, pid, P, nextQ){
 async function mailScorecards(d){
   if (!SCORECARD_MAIL_URL || SIDE_KEY(d)) return null;
   const R = S.dbRounds[d]; if (!R) return null;
+  // who played skins / closest to the pin comes from the round's check-ins: make sure they're loaded before paying out
+  ensurePastCi(d);
+  for (let i=0; i<40 && d!==S.ciDate && !(S.pastCi[d] && S.pastCi[d].players && S.pastCi[d].guests); i++) await new Promise(r=>setTimeout(r,250));
   const P = payoutData(d);
   const cards = Object.entries(R.scores||{}).filter(([id,v])=>typeof v==='number' && PBY[id] && !PBY[id].guest && !(S.guestBook||{})[id] && (PBY[id].email||'').trim())
     .map(([id])=>mailCard(d, id, P, stats(PBY[id]).quota));
@@ -1878,6 +1881,9 @@ document.addEventListener('click', async e=>{
     if (bad){ m.textContent='Points must be whole numbers from 0 to 60.'; return; }
     if (!Object.values(scores).some(v=>typeof v==='number')){ m.textContent='Enter at least one score.'; return; }
     b.disabled=true; m.textContent='Finalizing…';
+    // Finalizing moves the app on to the next round, which swaps out this round's check-ins. Keep a copy, so the
+    // scorecard emails still know who was in skins and closest to the pin (otherwise everyone counts and skins pay wrong).
+    if (d===S.ciDate) S.pastCi[d] = { players:{...(S.ciRaw||{})}, guests:{...(S.guestsIn||{})} };
     const rd = {date:d, course:schedFor(d)?.course||S.dbRounds[d]?.course||'', scores, cards:Object.fromEntries(Object.entries(S.live[d]||{}).filter(([,v])=>v.holes).map(([k,v])=>[k,v.holes])), finalized:true, finalizedAt:new Date().toISOString(), by:S.meFull||''};
     try{ await S.db.doc('rounds/'+d).set(rd); m.textContent='Round finalized. Quotas updated.'; }
     catch(err){ m.textContent=noWriteC; b.disabled=false; return; }
