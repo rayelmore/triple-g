@@ -347,6 +347,10 @@ tr.tap{cursor:pointer}
 .sklist li span{color:var(--muted);font-size:13px}
 .mtog{display:flex;gap:10px;align-items:flex-start;margin-top:12px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--gold-soft);font-size:15px;cursor:pointer}
 .mtog input{width:22px;height:22px;margin:1px 0 0;flex:none}
+/* offline: no-signal bar and notices */
+.tgtoast{position:fixed;left:50%;transform:translateX(-50%);bottom:90px;z-index:60;max-width:92vw;background:#1d2417;color:#fff;padding:12px 16px;border-radius:12px;box-shadow:0 6px 18px rgba(0,0,0,.35);font-size:15px}
+.tgtoast.bad{background:#8b1d1d}
+#tgOff{position:fixed;top:0;left:0;right:0;z-index:55;background:#5a4300;color:#fff4d6;padding:8px 14px;font-size:14px;text-align:center}
 </style>
 </head>
 <body class="gated">
@@ -1374,6 +1378,7 @@ V.score = () => {
   <div class="row"><button class="btn ghost" id="pickOpen">Change players</button><a class="btn ghost" href="#leaderboard">Leaderboard</a></div>
   ${contestsTable(d, pars)}</main>`;
 };
+const savedTxt = () => navigator.onLine ? 'saved.' : 'saved on this phone. It will send when you have signal.';
 async function saveLive(){
   const d=roundDate(), sch=schedFor(d), pars=courseInfo(sch?.course).pars, L=S.live[d]||{}, hole=S.lbHole||1, inR=new Set([...Object.keys(S.checkins), ...Object.keys(S.guestsIn||{})]), ids=(myGroup(d)||[]).filter(id=>inR.has(id));
   const msg=live$('scMsg'); msg.textContent='Saving…'; let n=0;
@@ -1388,11 +1393,11 @@ async function saveLive(){
     const stayCtp = ctpElig.length>0;
     if (hole<18 && !(hole===9 && fDone) && !stayCtp){ S.lbHole=hole+1; S.draft=null; }
     render();
-    if (stayCtp){ live$('scMsg').textContent=`Hole ${hole} saved.`; const box=document.getElementById('ctpBox'); if (box){ box.scrollIntoView({block:'center'}); }
+    if (stayCtp){ live$('scMsg').textContent=`Hole ${hole} ${savedTxt()}`; const box=document.getElementById('ctpBox'); if (box){ box.scrollIntoView({block:'center'}); }
       live$('ctpMsg').textContent = `Closest to the pin: ${ctpElig.map(sname).join(', ')} made par or better. Enter the distance${ctpElig.length>1?'s':''}, then tap ${hole<18?'Next hole':'Done'}.`; return; }
     if ((hole===9 || changedFront) && fDone && ids.some(id=>!L2[id]?.v9)){ live$('scMsg').textContent=''; scrollTo(0,0); live$('valMsg').textContent='Front 9 complete. Check the scores against the scorecard.'; }
     else if ((hole===18 || changedBack) && bDone && ids.some(id=>!L2[id]?.final)){ live$('scMsg').textContent=''; scrollTo(0,0); live$('valMsg').textContent='All 18 holes in. Check the back 9, then save the round.'; }
-    else live$('scMsg').textContent = `Hole ${hole} saved.` + (hole<18?` Now on hole ${S.lbHole}.`:'');
+    else live$('scMsg').textContent = `Hole ${hole} ${savedTxt()}` + (hole<18?` Now on hole ${S.lbHole}.`:'');
   }catch(e){ live$('scMsg').textContent = noWriteC; }
 }
 document.addEventListener('click', async e=>{
@@ -2242,7 +2247,7 @@ function loginBox(p){
 document.addEventListener('click', async e=>{
   const b=e.target.closest('#luCreate,#luSave,#luReset,#pwReset,#signOut'); if (!b) return;
   const F=window.TG_FB; if (!F) return;
-  if (b.id==='signOut'){ await F.signOut(F.auth); return; }
+  if (b.id==='signOut'){ if (F.wipeSignOut) await F.wipeSignOut(); else await F.signOut(F.auth); return; }
   if (b.id==='pwReset'){ try{ await F.sendPasswordResetEmail(F.auth, F.email); live$('accMsg').textContent=`Sent to ${F.email}. Check spam too.`; }catch(err){ live$('accMsg').textContent='Could not send. Try again later.'; } return; }
   if (b.id==='luReset'){ try{ await F.sendPasswordResetEmail(F.auth, b.dataset.email); live$('luMsg').textContent=`Password email sent to ${b.dataset.email}.`; }catch(err){ live$('luMsg').textContent=`Could not send that email: ${err?.code||err?.message||'error'}`; } return; }
   if (b.id==='luSave'){ const u=S.users[b.dataset.uid]; const role=$('#luRole').value; if (u.pid===S.meId && role!=='admin' && !await ask('Remove your own leader access?')) return;
@@ -3070,7 +3075,7 @@ async function sideSaveHole(){
     render();
     if (fDue && (hole===9 || hole<=9 && !ctpEl)){ live$('sMsg').textContent=''; scrollTo(0,0); live$('sValMsg').textContent='Front 9 complete. Check the scores against the scorecard.'; return; }
     if (bDue && !ctpEl){ live$('sMsg').textContent=''; scrollTo(0,0); live$('sValMsg').textContent='All 18 holes in. Check the back 9, then save the round.'; return; }
-    live$('sMsg').textContent = ctpEl ? `Hole ${hole} saved. Enter closest-to-the-pin distances below, then tap Next hole.` : `Hole ${hole} saved.`+(hole<18?` Now on hole ${S.sHole}.`:'');
+    live$('sMsg').textContent = ctpEl ? `Hole ${hole} ${savedTxt()} Enter closest-to-the-pin distances below, then tap Next hole.` : `Hole ${hole} ${savedTxt()}`+(hole<18?` Now on hole ${S.sHole}.`:'');
     if (ctpEl) document.getElementById('sCtpBox')?.scrollIntoView({block:'center'});
   }catch(err){ live$('sMsg').textContent=noWriteC; }
 }
@@ -3433,7 +3438,7 @@ window.bootDB = (db, prof, fbUser) => {
 <script type="module">
 /* ---------- Firebase: data + logins ---------- */
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
-import { initializeFirestore, collection, doc, onSnapshot, setDoc, deleteDoc, getDoc, getDocs, getDocFromCache, addDoc, query, orderBy, where, limit, increment } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, clearIndexedDbPersistence, terminate, collection, doc, onSnapshot, setDoc, deleteDoc, getDoc, getDocs, getDocFromCache, addDoc, query, orderBy, where, limit, increment } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 import { getAuth, onAuthStateChanged, signInAnonymously, signInWithEmailAndPassword, signOut, sendPasswordResetEmail, createUserWithEmailAndPassword, sendEmailVerification } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 
 const firebaseConfig = {
@@ -3448,21 +3453,40 @@ const firebaseConfig = {
 const BOOTSTRAP = { 'ray.elmore@powerflightgolf.com':'p43', 'ray.elmore@gmail.com':'p43' };
 
 const app = initializeApp(firebaseConfig);
-const fs = initializeFirestore(app, { ignoreUndefinedProperties: true });
+// Offline cache on the phone: reopening the app only downloads what changed (far fewer reads), and scores
+// entered with no signal are kept on the phone and sent when signal returns. Private browsing falls back to memory.
+let fs;
+try{ fs = initializeFirestore(app, { ignoreUndefinedProperties: true, localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) }); }
+catch(e){ fs = initializeFirestore(app, { ignoreUndefinedProperties: true }); }
+// A save, allowing for no signal: done once the server has it, or after a few seconds if it's still on its way
+// (it's kept on the phone and sent later). If the server later refuses it, a notice says so.
+function tgToast(msg, bad){ const t=document.createElement('div'); t.className='tgtoast'+(bad?' bad':''); t.setAttribute('role','alert'); t.textContent=msg; document.body.appendChild(t); setTimeout(()=>t.remove(), bad?12000:4000); }
+function queued(p){
+  p.catch(err => tgToast('A save was refused by the server' + (err && err.code==='permission-denied' ? ' (no permission, e.g. someone else is scoring this group now)' : '') + '. Check it and enter it again.', true));
+  return Promise.race([p, new Promise(r => setTimeout(r, navigator.onLine ? 4000 : 300))]);
+}
+function netBanner(){ let b=document.getElementById('tgOff');
+  if (navigator.onLine){ if (b) b.remove(); return; }
+  if (!b){ b=document.createElement('div'); b.id='tgOff'; b.setAttribute('role','status'); b.textContent='No signal. Scores you enter are kept on this phone and sent when signal comes back.'; document.body.appendChild(b); } }
+addEventListener('online', ()=>{ netBanner(); tgToast('Back online. Sending anything saved on this phone.'); });
+addEventListener('offline', netBanner);
+setTimeout(netBanner, 500);
 const auth = getAuth(app);
 // second app instance so a leader can create someone else's login without being signed out
 const app2 = initializeApp(firebaseConfig, 'invite');
 const auth2 = getAuth(app2);
 
+// Sign out: also wipe this phone's saved copy of the group's data
+async function wipeSignOut(){ try{ await signOut(auth); }catch(e){} try{ await terminate(fs); await clearIndexedDbPersistence(fs); }catch(e){} location.reload(); }
 // same small API the app already uses: db.collection(path).onSnapshot / db.doc(path).set|delete
 const db = {
   collection: p => ({ onSnapshot: (cb, err) => onSnapshot(collection(fs, p), s => cb({ docs: s.docs }), e => { console.warn(p, e.code); err && err(e); }),
     get: () => getDocs(collection(fs, p)).then(s => ({ docs: s.docs })) }),
   doc: p => ({
     set: v => { const ref=doc(fs, p), data=JSON.parse(JSON.stringify(v)), before=AUDIT ? prevOf(ref) : null;
-      return setDoc(ref, data).then(r => { if (before) logChange(p, before, data); return r; }); },
+      return queued(setDoc(ref, data).then(r => { if (before) logChange(p, before, data); return r; })); },
     delete: () => { const ref=doc(fs, p), before=AUDIT ? prevOf(ref) : null;
-      return deleteDoc(ref).then(r => { if (before) logChange(p, before, null); return r; }); }
+      return queued(deleteDoc(ref).then(r => { if (before) logChange(p, before, null); return r; })); }
   }),
   // Change History page (organizer only; the database rules block everyone else)
   recent: (n, beforeAt) => getDocs(query(collection(fs, 'auditlog'), orderBy('at', 'desc'), ...(beforeAt ? [where('at', '<', beforeAt)] : []), limit(n)))
@@ -3557,7 +3581,7 @@ gate.addEventListener('click', async e=>{
     try{ const c=await createUserWithEmailAndPassword(auth, email, pass); await sendEmailVerification(c.user); }catch(err){ $('#gMsg').textContent=em(err); } }
   else if (t.id==='gResend'){ try{ await sendEmailVerification(auth.currentUser); $('#gMsg').textContent='Sent again. Check your inbox and spam.'; }catch(err){ $('#gMsg').textContent=em(err); } }
   else if (t.id==='gReload'){ await auth.currentUser.reload(); await auth.currentUser.getIdToken(true); start(auth.currentUser); }
-  else if (t.id==='gOut'){ await signOut(auth); }
+  else if (t.id==='gOut'){ await wipeSignOut(); }
 });
 
 let booted = false;
@@ -3579,7 +3603,7 @@ async function start(user){
     showGate(`<div class="gbox"><h1>Not set up yet</h1><p>${esc(email)} is signed in, but it isn’t linked to a Triple-G member. Ask a leader to add you in Admin → Members.</p><button class="btn" id="gOut">Sign out</button></div>`); return;
   }
   AUDIT = prof.role==='admin' ? { uid:user.uid, email, name:prof.name||'' } : null;
-  window.TG_FB = { auth, auth2, fs, doc, setDoc, createUserWithEmailAndPassword, sendPasswordResetEmail: sendReset, signOut, uid:user.uid, email };
+  window.TG_FB = { auth, auth2, fs, doc, setDoc, createUserWithEmailAndPassword, sendPasswordResetEmail: sendReset, signOut, wipeSignOut, uid:user.uid, email };
   SEEN = { uid:user.uid, pid:prof.pid||'', email, name:prof.name||'' }; markSeen();
   if (booted){ location.reload(); return; }
   // The group's spreadsheet history (scores, dues, schedule) lives in the database, not in this page,
