@@ -778,7 +778,7 @@ V.dues = () => {
   const yr = show.slice(1), want = show[0]==='p';
   const opt = (v,t)=>`<option value="${v}"${show===v?' selected':''}>${t}</option>`;
   const pill = (v,m)=> v ? `<span class="pill good">$${esc(v)}</span><div class="small muted">${esc(m||'')}</div>` : '<span class="pill warn">Unpaid</span>';
-  const rows = M.filter(m => show==='all' || !!m['y'+yr]===want);
+  const rows = M.filter(m => show==='all' || !!m['y'+yr]===want).sort((a,b)=>shortName(a.name).localeCompare(shortName(b.name)));
   const tot = y => [M.filter(m=>m['y'+y]).length, M.reduce((a,m)=>a+(+m['y'+y]||0),0)];
   const [p26,a26]=tot(2026), [p27,a27]=tot(2027);
   return `<main><div class="pagehead"><h1>Dues</h1></div><div class="small" id="duesMsg" role="status" style="font-weight:700"></div>
