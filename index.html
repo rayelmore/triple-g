@@ -2902,10 +2902,18 @@ function sideRows(k){ const r=sideRound(k), pars=courseInfo(r?.course).pars;
 const sidePayRows = k => sideRows(k).map(x=>({p:PBY[x.pid]||{id:x.pid}, v:x.pts, plus:x.plus}));
 const sideWhen = r => `${fmt(r.date,{weekday:'short',month:'short',day:'numeric'})}${r.time?' · '+fmtTee(r.time):''}`;
 
+/* Side round spots: tee times × players per tee time. No tee times set = no limit. */
+const sideCap = r => { const t=+(r&&r.teeTimes)||0; return t>0 ? t*(+(r.perTee)||4) : 0; };
+const sideCount = r => Object.keys(S.live['sr:'+(r&&r.id)]||{}).length;
+const sideIsFull = r => { const c=sideCap(r); return c>0 && sideCount(r)>=c; };
+function sideSpotsHTML(r){ const c=sideCap(r); if (!c) return ''; const n=sideCount(r), open=Math.max(0,c-n), full=n>=c;
+  return `<section class="card" style="border:2px solid ${full?'var(--line)':'var(--gold)'}"><div class="pagehead"><h2 style="margin:0">${full?'Round is full':`${open} spot${open===1?'':'s'} left`}</h2><span class="small muted">${n} of ${c} filled</span></div>
+  <div class="bar" style="margin-top:8px"><i style="width:${Math.min(100,n/c*100)}%"></i></div>
+  <div class="small muted" style="margin-top:6px">${r.teeTimes} tee time${+r.teeTimes===1?'':'s'} × ${+(r.perTee)||4} players.${full?(sideCan(r)?' To open more spots, add a tee time in Settings.':' Ask the organizer if another tee time opens up.'):''}${n>c?` <b>${n-c} more player${n-c===1?' than':'s than'} spots.</b>`:''}</div></section>`; }
 V.side = () => {
   const L=sideList(), t=todayISO(), up=L.filter(r=>r.date>=t).reverse(), past=L.filter(r=>r.date<t), more=S.sideMore?past:past.slice(0,15);
-  const card = r => { sideSub(r.id); const n=Object.keys(S.live['sr:'+r.id]||{}).length;
-    return `<a class="li" href="#sround" data-sopen="${esc(r.id)}" style="grid-template-columns:1fr auto;text-decoration:none;color:inherit"><div><div class="name">${esc(r.course||'Course')}</div><div class="small muted">${sideWhen(r)}${r.teeBox?' · '+esc(r.teeBox):''} · ${n} player${n===1?'':'s'}${r.by?' · started by '+esc(r.by):''}</div></div><span class="pill ${r.date===t?'good':''}">${r.date===t?'Today':r.date>t?'Upcoming':'Open'}</span></a>`; };
+  const card = r => { sideSub(r.id); const n=Object.keys(S.live['sr:'+r.id]||{}).length, c=sideCap(r), full=c>0&&n>=c;
+    return `<a class="li" href="#sround" data-sopen="${esc(r.id)}" style="grid-template-columns:1fr auto;text-decoration:none;color:inherit"><div><div class="name">${esc(r.course||'Course')}</div><div class="small muted">${sideWhen(r)}${r.teeBox?' · '+esc(r.teeBox):''} · ${c?`${n} of ${c} spots filled`:`${n} player${n===1?'':'s'}`}${r.by?' · started by '+esc(r.by):''}</div></div><span class="pill ${full?'bad':r.date===t?'good':''}">${full?'Full':r.date===t?'Today':r.date>t?(c?`${c-n} open`:'Upcoming'):'Open'}</span></a>`; };
   return `<main><a href="#home" class="small">← Home</a><div class="pagehead"><h1>Side Rounds</h1></div>
   <div class="muted">Ad hoc rounds on other days (like Mondays and Fridays). Same scoring, skins and closest to the pin as Wednesday — no quota game. Nothing here counts toward Wednesday scores or quotas.</div>${dbNote()}
   <a class="btn big" href="#snew" data-snew="1" style="display:block;text-align:center;margin:12px 0">+ Start a side round</a>
@@ -2921,6 +2929,8 @@ V.snew = () => {
     <label>Date<input type="date" id="snDate" value="${esc(ed?.date||todayISO())}"></label>
     <label>Course<input type="text" id="snCourse" list="snCourses" value="${esc(ed?.course||'')}" autocomplete="off" placeholder="Start typing a course"><datalist id="snCourses">${knownCourses().map(c=>`<option value="${esc(c)}">`).join('')}</datalist></label>
     <div class="row"><label style="flex:1">Tee time<input type="time" id="snTime" value="${esc(ed?.time?fromHrs(ed.time):'')}"></label><label style="flex:1">Tee box <span class="muted small">(optional)</span><input type="text" id="snTee" value="${esc(ed?.teeBox||'')}" placeholder="e.g. White"></label></div>
+    <div class="row"><label style="flex:1">Tee times booked <span class="muted small">(optional)</span><input type="number" id="snTT" min="0" max="20" inputmode="numeric" value="${esc(ed?.teeTimes||'')}" placeholder="e.g. 2"></label><label style="flex:1">Players per tee time<input type="number" id="snPer" min="1" max="5" inputmode="numeric" value="${esc(ed?.perTee||4)}"></label></div>
+    <div class="small muted">Sign-ups stop when every spot is filled. Leave tee times blank for no limit.</div>
     <div class="small muted" style="margin-top:4px"><b>Buy-ins</b> (same as Wednesday unless you change them)</div>
     <div class="row"><label style="flex:1">Skins $<input type="number" id="snSkins" min="0" max="100" inputmode="numeric" value="${esc(b.skins)}"></label><label style="flex:1">Closest to pin $<input type="number" id="snGame" min="0" max="100" inputmode="numeric" value="${esc(b.ctp)}"></label></div>
     <div class="small muted">Side rounds play skins and closest to the pin only. There's no quota game.</div>
@@ -2934,7 +2944,7 @@ const sideValPanel = (k, ids, pars, n) => valPanel(k, ids, pars, n).replace(/dat
 function sideScoreHTML(r, k){
   const L=S.live[k]||{}, C=courseInfo(r.course), pars=C.pars, inR=Object.keys(L);
   if (!L[meId()] && !sideCan(r)) return `<section class="card"><h2>Join the round to keep score</h2><div class="muted">Only players in this side round can keep score. You can still follow along on the Leaderboard.</div>
-    <button class="btn big" id="sJoin" style="width:100%;margin-top:10px">I'm playing — add me</button></section>`;
+    ${sideIsFull(r)?'<div class="banner" style="margin-top:10px">This round is full.</div>':'<button class="btn big" id="sJoin" style="width:100%;margin-top:10px">I\'m playing — add me</button>'}</section>`;
   const ids0=myGroup(k), ids=ids0?ids0.filter(id=>L[id]):null;
   if (!ids || !ids.length || S.sPick){
     const sel=new Set((S.sPick||ids||[]).filter(id=>L[id]));
@@ -3036,12 +3046,13 @@ async function guestLinkClick(b, r){
 V.sround = () => {
   const r = sideRound(sideKey()); if (!r) return `<main><a href="#side" class="small">← Side Rounds</a><div class="card">${S.dbStatus==='ready' && S.sideLoaded?'This side round was not found. It may have been deleted.':'Loading…'}</div></main>`;
   const k=sideKey(); sideSub(r.id); const L=S.live[k]||{}, me=meId(), tab=S.sTab||'players', ids=Object.keys(L).sort((a,b)=>sname(a).localeCompare(sname(b)));
-  const tabs=[['players',`Players (${ids.length})`],['score','Score'],['board','Leaderboard'],['pay','Payouts']];
+  const tabs=[['players',`Players (${ids.length}${sideCap(r)?'/'+sideCap(r):''})`],['score','Score'],['board','Leaderboard'],['pay','Payouts']];
   let body='';
   if (tab==='players'){
     const pool=SEED.players.filter(p=>!p.guest && !p.inactive && !L[p.id] && !String(p.id).startsWith('sg_')).sort((a,b)=>shortName(a.name).localeCompare(shortName(b.name)));
     const G=gamesFor(k);
-    body = `${me && !L[me] ? `<button class="btn big" id="sJoin" style="width:100%">I'm playing — add me</button>` : ''}
+    const full=sideIsFull(r);
+    body = `${sideSpotsHTML(r)}${me && !L[me] && !full ? `<button class="btn big" id="sJoin" style="width:100%">I'm playing — add me</button>` : ''}
     <section class="card"><h2>In this round</h2><div class="list">${ids.length?ids.map(id=>{ const v=L[id], can=canEditPl(r,v), sc=v.holes&&Object.keys(v.holes).length;
       return `<div class="li" style="grid-template-columns:1fr auto auto auto;align-items:center"><div><div class="name">${esc(sname(id))}${id===me?' <span class="small muted">(you)</span>':''}</div><div class="small muted">${esc(sideFull(id))}${v.guest?` · guest of ${esc(sname(v.host)||'')}`:''}${sc?` · ${cardTotals(v.holes,courseInfo(r.course).pars).thru} holes scored`:''}</div></div>
         <label class="small" title="Skins ${money$(G.skins)}"><input type="checkbox" data-sgm="skins" data-pid="${id}" ${v.skins!==false?'checked':''} ${can?'':'disabled'}> Skins</label>
@@ -3049,8 +3060,8 @@ V.sround = () => {
         ${can?`<button class="xbtn" data-srm="${id}" aria-label="Remove ${esc(sname(id))}">×</button>`:'<span></span>'}</div>`; }).join(''):'<div class="muted small">No one yet.</div>'}</div>
       <div class="small muted" style="margin-top:6px">Skins ${money$(G.skins)} · Closest to the pin ${money$(G.ctp)}. No quota game in side rounds. Uncheck a box if a player isn't in that game.</div>
       <div class="small" id="sPlMsg" role="status"></div></section>
-    ${sideCan(r)||L[me]?`<section class="card"><h2>Add a member</h2><div class="row"><select id="sAddWho" aria-label="Member" style="flex:1"><option value="">Choose a member…</option>${pool.map(p=>`<option value="${p.id}">${esc(shortName(p.name))}</option>`).join('')}</select><button class="btn" id="sAdd">Add</button></div></section>`:''}
-    ${L[me]||sideCan(r)?`<section class="card"><h2>Add a guest</h2><div class="row"><input type="text" id="sgFirst" placeholder="First name" aria-label="Guest first name" style="flex:1"><input type="text" id="sgLast" placeholder="Last name" aria-label="Guest last name" style="flex:1"><button class="btn" id="sAddGuest">Add guest</button></div><div class="small muted">Guests play skins and closest to the pin, same as everyone else.</div></section>`:''}`;
+    ${!full&&(sideCan(r)||L[me])?`<section class="card"><h2>Add a member</h2><div class="row"><select id="sAddWho" aria-label="Member" style="flex:1"><option value="">Choose a member…</option>${pool.map(p=>`<option value="${p.id}">${esc(shortName(p.name))}</option>`).join('')}</select><button class="btn" id="sAdd">Add</button></div></section>`:''}
+    ${!full&&(L[me]||sideCan(r))?`<section class="card"><h2>Add a guest</h2><div class="row"><input type="text" id="sgFirst" placeholder="First name" aria-label="Guest first name" style="flex:1"><input type="text" id="sgLast" placeholder="Last name" aria-label="Guest last name" style="flex:1"><button class="btn" id="sAddGuest">Add guest</button></div><div class="small muted">Guests play skins and closest to the pin, same as everyone else.</div></section>`:''}`;
     body += sideCan(r) ? guestLinkHTML(r) : '';
   } else if (tab==='score') body = sideScoreHTML(r, k);
   else if (tab==='board') body = sideBoardHTML(r, k);
@@ -3096,7 +3107,7 @@ document.addEventListener('click', async e=>{
     if (!date || !course){ m.textContent='Enter the date and course.'; return; }
     const sk=Math.max(0,+$('#snSkins').value||0), gm=Math.max(0,+$('#snGame').value||0), g=games();
     const ed=S.sEdit?sideRound('sr:'+S.sEdit):null, id=ed?ed.id:`${date}-${Math.random().toString(36).slice(2,7)}`;
-    const doc={...(ed||{}), ...(ed && ed.date!==date ? {gcode:null, gUntilMs:null} : {}), id, date, course, time:toHrs($('#snTime').value), teeBox:$('#snTee').value.trim(), buyIn:{skins:sk, ctp:gm, ctpShare:gm}, ...(ed?{}:{by:S.meFull||'', byPid:meId()||'', createdAt:new Date().toISOString()}), updatedAt:new Date().toISOString()};
+    const doc={...(ed||{}), ...(ed && ed.date!==date ? {gcode:null, gUntilMs:null} : {}), id, date, course, time:toHrs($('#snTime').value), teeBox:$('#snTee').value.trim(), teeTimes:Math.max(0,Math.min(20,parseInt($('#snTT').value)||0)), perTee:Math.max(1,Math.min(5,parseInt($('#snPer').value)||4)), buyIn:{skins:sk, ctp:gm, ctpShare:gm}, ...(ed?{}:{by:S.meFull||'', byPid:meId()||'', createdAt:new Date().toISOString()}), updatedAt:new Date().toISOString()};
     b.disabled=true; m.textContent='Saving…';
     try{ await S.db.doc('side/'+id).set(doc); S.side[id]=doc;
       if (!ed && meId() && PBY[meId()]) await S.db.doc(`side/${id}/players/${meId()}`).set({pid:meId(), name:sname(meId()), skins:true, ctp:true, addedBy:S.meFull||'', at:new Date().toISOString()});
@@ -3109,6 +3120,7 @@ document.addEventListener('click', async e=>{
   if (!r) return;
   if (['sgOn','sgOff','sgShare','sgCopy'].includes(b.id)){ await guestLinkClick(b, r); return; }
   const addPl = async (pid, extra={}) => { const m=live$('sPlMsg');
+    if (sideIsFull(r)){ const msg=`Sorry, this round is full (${sideCap(r)} spots).${sideCan(r)?' Add a tee time in Settings to open more spots.':''}`; if (m) m.textContent=msg; render(); return; }
     try{ await S.db.doc(`side/${r.id}/players/${pid}`).set({pid, ...(extra.guest?{}:{name:sname(pid)}), skins:true, ctp:true, addedBy:S.meFull||'', at:new Date().toISOString(), ...extra}); if (m) m.textContent=''; }
     catch(err){ if (m) m.textContent='Couldn’t add. Check your connection — or the database rules may need the side rounds block published.'; } };
   if (b.id==='sJoin'){ b.disabled=true; await addPl(meId()); }
