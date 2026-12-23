@@ -3096,7 +3096,7 @@ async function sideRemovePlayer(r, id){
 }
 document.addEventListener('click', async e=>{
   const b=e.target.closest('[data-sopen],[data-snew],[data-sedit],#sMore,[data-stab],#sJoin,#sAdd,#sAddGuest,[data-srm],#snSave,#snDel,#sPickGo,#sPickCancel,#sPickOpen,[data-sinc],#sSave,#sClear,#sCtpAdd,[data-sctpdel],[data-sgoh],#sv9,#sv18,#sReopen,[data-sopenrow],#sgOn,#sgOff,#sgShare,#sgCopy'); if (!b) return;
-  if (b.dataset.sopen){ if (S.sideId!==b.dataset.sopen){ S.sLbMode='all'; S.mPickOpen=false; S.mPick=null; } S.sideId=b.dataset.sopen; S.sTab = sideRound('sr:'+S.sideId)?.date===todayISO() ? (b.dataset.sscore ? 'score' : (S.sTab||'players')) : 'board'; S.sHole=1; S.sDraft=null; S.sPick=null; S.sOpenRow=null; return; }
+  if (b.dataset.sopen){ if (S.sideId!==b.dataset.sopen){ S.sLbMode='all'; S.mPickOpen=false; S.mPick=null; } S.sideId=b.dataset.sopen; S.sTab = (b.dataset.sscore && sideRound('sr:'+S.sideId)?.date===todayISO()) ? 'score' : 'players'; /* side rounds always open on Players; the Score shortcut on Home still goes to Score */ S.sHole=1; S.sDraft=null; S.sPick=null; S.sOpenRow=null; return; }
   if (b.dataset.snew){ S.sEdit=null; return; }
   if (b.dataset.sedit){ S.sEdit=S.sideId; return; }
   if (b.id==='sMore'){ S.sideMore=true; render(); return; }
