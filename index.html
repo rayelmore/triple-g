@@ -3091,16 +3091,12 @@ function spDraft(r){
   const L=S.live['sr:'+r.id]||{}; S.spD.groups=S.spD.groups.map(g=>g.filter(id=>L[id]));
   return S.spD;
 }
-// Make even groups; a guest stays with the player who added him when there's room
+// Make even random groups (e.g. 7 players → 4 + 3)
 function spMake(r){
-  const L=S.live['sr:'+r.id]||{}, max=spMax(r), ids=Object.keys(L), units=[], kids={};
-  ids.forEach(id=>{ const v=L[id]; if (v.guest && v.host && L[v.host]) (kids[v.host]=kids[v.host]||[]).push(id); });
-  ids.forEach(id=>{ const v=L[id]; if (v.guest && v.host && L[v.host]) return; const u=[id, ...(kids[id]||[])]; while (u.length) units.push(u.splice(0,max)); });
-  for (let i=units.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [units[i],units[j]]=[units[j],units[i]]; }
-  units.sort((a,b)=>b.length-a.length);
+  const ids=Object.keys(S.live['sr:'+r.id]||{}), max=spMax(r);
+  for (let i=ids.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [ids[i],ids[j]]=[ids[j],ids[i]]; }
   const groups=Array.from({length:Math.max(1,Math.ceil(ids.length/max))},()=>[]);
-  units.forEach(u=>{ let g=groups.filter(x=>x.length+u.length<=max).sort((a,b)=>a.length-b.length)[0];
-    if (g) g.push(...u); else u.forEach(id=>{ const t=[...groups].sort((a,b)=>a.length-b.length)[0]; t.push(id); }); });
+  ids.forEach((id,i)=>groups[i%groups.length].push(id));
   return groups.filter(g=>g.length);
 }
 function spText(r){
@@ -3125,13 +3121,14 @@ function spHTML(r, k){
   if (!can) return view;
   const st=spDraft(r), placed=new Set(st.groups.flat()), waiting=ids.filter(id=>!placed.has(id)).sort((a,b)=>sname(a).localeCompare(sname(b)));
   const editor = `<section class="card"><div class="pagehead"><h2 style="margin:0">Make groups</h2>${st.dirty?'<span class="pill warn">Not saved</span>':''}</div>
-    <div class="small muted">${ids.length} player${ids.length===1?'':'s'} in this round · up to ${max} per group. Guests stay with the player who added them when there's room.</div>
+    <div class="small muted">${ids.length} player${ids.length===1?'':'s'} in this round · up to ${max} per group. Make groups mixes everyone at random — then move anyone you like.</div>
     <div class="row" style="margin-top:10px"><button class="btn" id="spMake" ${ids.length?'':'disabled'}>${st.groups.some(g=>g.length)?'Remake groups':'Make groups'}</button><button class="btn ghost" id="spNew">+ New group</button></div>
     ${r.time?`<div class="row" style="margin-top:10px"><label for="spInt" class="small">Minutes between tee times</label><input type="number" id="spInt" class="sm" min="5" max="20" value="${st.interval}"></div>`:'<div class="small muted" style="margin-top:8px">Add a tee time in Settings to show tee times by group.</div>'}</section>
   ${st.groups.map((g,gi)=>`<div class="grp"><h3><span>Group ${gi+1}${r.time?' · '+spTee(r,gi,st.interval):''}</span><span class="muted small">${g.length} player${g.length===1?'':'s'}</span></h3>
     ${g.length?g.map(id=>`<div class="pl">${avatar(PBY[id]||{name:sideFull(id)},true)}<span>${esc(sideFull(id))}${L[id]?.guest?' <span class="muted small">guest</span>':''}</span>
       <select data-spmv="${id}" aria-label="Move ${esc(sname(id))}">${st.groups.map((gg,x)=>`<option value="${x}"${x===gi?' selected':''}${x!==gi&&gg.length>=max?' disabled':''}>Grp ${x+1}${x!==gi&&gg.length>=max?' (full)':''}</option>`).join('')}</select>
-      <button class="xbtn" data-sprm="${id}" aria-label="Take ${esc(sname(id))} out of the group">×</button></div>`).join(''):`<div class="small muted">Empty. Add a player below${st.groups.length>1?' or ':''}${st.groups.length>1?`<button class="linkbtn" data-spdel="${gi}">remove this group</button>`:''}.</div>`}</div>`).join('')}
+      <button class="xbtn" data-sprm="${id}" aria-label="Take ${esc(sname(id))} out of the group">×</button></div>`).join(''):`<div class="small muted">Empty — add players below${st.groups.length>1?`, or <button class="linkbtn" data-spdel="${gi}">remove this group</button>`:''}.</div>`}
+    ${g.length<max?`<div class="row" style="margin-top:6px"><select data-spadd="${gi}" aria-label="Add a player to group ${gi+1}" style="flex:1"><option value="">+ Add a player…</option>${waiting.length?`<optgroup label="Not in a group">${waiting.map(id=>`<option value="${id}">${esc(sideFull(id))}</option>`).join('')}</optgroup>`:''}${st.groups.map((gg,x)=>x===gi||!gg.length?'':`<optgroup label="From group ${x+1}">${gg.map(id=>`<option value="${id}">${esc(sideFull(id))}</option>`).join('')}</optgroup>`).join('')}</select></div>`:''}</div>`).join('')}
   ${waiting.length?`<section class="card"><h2>Not in a group (${waiting.length})</h2>${waiting.map(id=>`<div class="pl">${avatar(PBY[id]||{name:sideFull(id)},true)}<span>${esc(sideFull(id))}</span>
       <select data-spmv="${id}" aria-label="Put ${esc(sname(id))} in a group"><option value="">Add to…</option>${st.groups.map((gg,x)=>`<option value="${x}"${gg.length>=max?' disabled':''}>Grp ${x+1}${gg.length>=max?' (full)':''}</option>`).join('')}</select><span></span></div>`).join('')}</section>`:''}
   <div class="row"><button class="btn gold" id="spSave" ${S.dbStatus==='ready'&&st.groups.some(g=>g.length)?'':'disabled'}>Save groups</button>${st.dirty?'<button class="btn ghost" id="spUndo">Undo changes</button>':''}<span class="small" id="spMsg" role="status"></span></div>`;
@@ -3147,9 +3144,11 @@ function spHTML(r, k){
 }
 document.addEventListener('change', e=>{ const t=e.target; if (route()!=='sround' || !t.dataset) return;
   const r=sideRound(sideKey()); if (!r || !sideCan(r)) return;
-  if (t.dataset.spmv!==undefined && t.value!==''){ const st=spDraft(r), id=t.dataset.spmv, to=st.groups[+t.value];
-    if (!to || to.includes(id)) return; if (to.length>=spMax(r)){ render(); return; }
-    st.groups=st.groups.map(g=>g.filter(x=>x!==id)); to.push(id); st.dirty=true; render(); }
+  const mv = t.dataset.spmv!==undefined ? t.dataset.spmv : (t.dataset.spadd!==undefined ? t.value : null);
+  const gi = t.dataset.spmv!==undefined ? t.value : t.dataset.spadd;
+  if (mv && gi!=='' && gi!==undefined){ const st=spDraft(r), x=+gi;
+    if (!st.groups[x] || st.groups[x].includes(mv)) return; if (st.groups[x].length>=spMax(r)){ render(); return; }
+    st.groups=st.groups.map(g=>g.filter(y=>y!==mv)); st.groups[x].push(mv); st.dirty=true; render(); }
   else if (t.id==='spInt'){ const st=spDraft(r); st.interval=Math.max(5,Math.min(20,+t.value||8)); st.dirty=true; render(); }
 });
 document.addEventListener('input', e=>{ if (e.target.id==='spTxt'){ S.spTxt={rid:S.sideId, v:e.target.value}; } });
