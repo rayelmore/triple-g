@@ -2742,7 +2742,7 @@ document.addEventListener('change', async e=>{ const t=e.target; if (!t.dataset 
 const CH_OWNERS = ['ray.elmore@powerflightgolf.com','ray.elmore@gmail.com'];   // must match firestore.rules
 const isOwner = () => isAdmin() && CH_OWNERS.includes((S.email||'').toLowerCase());
 const CH_AREA = { treasury:'Treasury', gcpay:'Game day payments', dues:'Dues', live:'Live scores', ctp:'Closest to the pin', courses:'Course pars', settings:'Settings', pairings:'Pairings', approvals:'Expense approvals', requests:'Expense requests', rounds:'Finalized rounds', roster:'Members', sched:'Schedule', users:'Logins & roles', checkins:'Check-ins', guests:'Guests', side:'Ad hoc rounds', photos:'Photos', ethics:'Code of Ethics' };
-const CH_FIELD = { noAuto:'No auto list', honorary:'Honorary', reason:'Reason', date:'Date', paid:'Paid', amt:'Amount', kind:'Game', amount:'Amount', method:'How paid', paidOn:'Date paid', year:'Year', pid:'Player', hole:'Hole', status:'Status', skins:'Skins', ctp:'Closest to pin', course:'Course', time:'Time', teeTimes:'Tee times', teeBox:'Tee box', notes:'Notes', cancelled:'Cancelled', deleted:'Deleted', role:'Role', first:'First name', last:'Last name', nick:'Nickname', email:'Email', phone:'Phone', member:'Member', auto:'Auto-included', inactive:'Inactive', groups:'Groups', ft:'Feet', inch:'Inches', pts:'Points', gross:'Gross', toPar:'To par', thru:'Thru', amount:'Amount', what:'What', who:'Who', body:'Letter text', img:'Photo', scores:'Scores', finalized:'Finalized' };
+const CH_FIELD = { byPid:'Organizer', noAuto:'No auto list', honorary:'Honorary', reason:'Reason', date:'Date', paid:'Paid', amt:'Amount', kind:'Game', amount:'Amount', method:'How paid', paidOn:'Date paid', year:'Year', pid:'Player', hole:'Hole', status:'Status', skins:'Skins', ctp:'Closest to pin', course:'Course', time:'Time', teeTimes:'Tee times', teeBox:'Tee box', notes:'Notes', cancelled:'Cancelled', deleted:'Deleted', role:'Role', first:'First name', last:'Last name', nick:'Nickname', email:'Email', phone:'Phone', member:'Member', auto:'Auto-included', inactive:'Inactive', groups:'Groups', ft:'Feet', inch:'Inches', pts:'Points', gross:'Gross', toPar:'To par', thru:'Thru', amount:'Amount', what:'What', who:'Who', body:'Letter text', img:'Photo', scores:'Scores', finalized:'Finalized' };
 const CH_VERB = { add:'Added', edit:'Changed', delete:'Removed', save:'Saved' };
 const chArea = p => CH_AREA[String(p).split('/')[0]] || String(p).split('/')[0];
 const chWho = e => (S.users && S.users[e.uid] && S.users[e.uid].name) || e.name || e.email || 'Unknown';
@@ -2913,7 +2913,7 @@ function sideSpotsHTML(r){ const c=sideCap(r); if (!c) return ''; const n=sideCo
 V.side = () => {
   const L=sideList(), t=todayISO(), up=L.filter(r=>r.date>=t).reverse(), past=L.filter(r=>r.date<t), more=S.sideMore?past:past.slice(0,15);
   const card = r => { sideSub(r.id); const n=Object.keys(S.live['sr:'+r.id]||{}).length, c=sideCap(r), full=c>0&&n>=c;
-    return `<a class="li" href="#sround" data-sopen="${esc(r.id)}" style="grid-template-columns:1fr auto;text-decoration:none;color:inherit"><div><div class="name">${esc(r.course||'Course')}</div><div class="small muted">${sideWhen(r)}${r.teeBox?' · '+esc(r.teeBox):''} · ${c?`${n} of ${c} spots filled`:`${n} player${n===1?'':'s'}`}${r.by?' · started by '+esc(r.by):''}</div></div><span class="pill ${full?'bad':r.date===t?'good':''}">${full?'Full':r.date===t?'Today':r.date>t?(c?`${c-n} open`:'Upcoming'):'Open'}</span></a>`; };
+    return `<a class="li" href="#sround" data-sopen="${esc(r.id)}" style="grid-template-columns:1fr auto;text-decoration:none;color:inherit"><div><div class="name">${esc(r.course||'Course')}</div><div class="small muted">${sideWhen(r)}${r.teeBox?' · '+esc(r.teeBox):''} · ${c?`${n} of ${c} spots filled`:`${n} player${n===1?'':'s'}`}${r.by?' · organizer '+esc(r.by):''}</div></div><span class="pill ${full?'bad':r.date===t?'good':''}">${full?'Full':r.date===t?'Today':r.date>t?(c?`${c-n} open`:'Upcoming'):'Open'}</span></a>`; };
   return `<main><a href="#home" class="small">← Home</a><div class="pagehead"><h1>Side Rounds</h1></div>
   <div class="muted">Ad hoc rounds on other days (like Mondays and Fridays). Same scoring, skins and closest to the pin as Wednesday — no quota game. Nothing here counts toward Wednesday scores or quotas.</div>${dbNote()}
   <a class="btn big" href="#snew" data-snew="1" style="display:block;text-align:center;margin:12px 0">+ Start a side round</a>
@@ -2935,6 +2935,8 @@ V.snew = () => {
     <div class="small muted" style="margin-top:4px"><b>Buy-ins</b> (same as Wednesday unless you change them)</div>
     <div class="row"><label style="flex:1">Skins $<input type="number" id="snSkins" min="0" max="100" inputmode="numeric" value="${esc(b.skins)}"></label><label style="flex:1">Closest to pin $<input type="number" id="snGame" min="0" max="100" inputmode="numeric" value="${esc(b.ctp)}"></label></div>
     <div class="small muted">Side rounds play skins and closest to the pin only. There's no quota game.</div>
+    ${ed ? (isAdmin() ? `<label>Organizer <span class="muted small">(runs the round: groups, settings, scoring link)</span><select id="snOrg">${SEED.players.filter(p=>!p.guest && !p.inactive && !String(p.id).startsWith('sg_')).sort((a,b)=>shortName(a.name).localeCompare(shortName(b.name))).map(p=>`<option value="${p.id}"${p.id===ed.byPid?' selected':''}>${esc(shortName(p.name))}</option>`).join('')}${ed.byPid && !PBY[ed.byPid]?`<option value="${esc(ed.byPid)}" selected>${esc(ed.by||'Current organizer')}</option>`:''}</select></label><div class="small muted">Leaders can always make changes too.</div>`
+      : `<div class="small muted">Organizer: <b>${esc(ed.by||'')}</b>. A leader can change the organizer.</div>`) : ''}
     <div class="row"><button class="btn" id="snSave" ${S.dbStatus==='ready'?'':'disabled'}>${ed?'Save changes':'Create round'}</button><a class="btn ghost" href="${ed?'#sround':'#side'}">Cancel</a><span class="small" id="snMsg" role="status"></span></div>
     ${ed && sideCan(ed)?'<button class="linkbtn danger" id="snDel" style="margin-top:10px">Delete this side round</button>':''}
   </div></section></main>`;
@@ -3074,7 +3076,7 @@ V.sround = () => {
   else body = payoutsHTML(k, sidePayRows(k));
   return `${scModal()}<main><a href="#side" class="small">← Side Rounds</a>
   <div class="pagehead"><h1 style="font-size:24px">${esc(r.course||'Side round')}</h1>${sideCan(r)?'<a class="btn ghost" href="#snew" data-sedit="1" style="padding:6px 12px">Settings</a>':''}</div>
-  <div class="muted">${sideWhen(r)}${r.teeBox?' · '+esc(r.teeBox)+' tees':''}${r.fee?' · '+esc(r.fee):''} · side round (doesn't count toward Wednesday)</div>${dbNote()}
+  <div class="muted">${sideWhen(r)}${r.teeBox?' · '+esc(r.teeBox)+' tees':''}${r.fee?' · '+esc(r.fee):''} · side round (doesn't count toward Wednesday)</div>${r.by?`<div class="small muted">Organizer: <b>${esc(r.by)}</b>${r.byPid===meId()?' (you)':''}</div>`:''}${dbNote()}
   <div class="seg" style="margin:12px 0">${tabs.map(([t,lbl])=>`<button data-stab="${t}" aria-pressed="${t===tab}">${lbl}</button>`).join('')}</div>
   ${body}</main>`;
 };
@@ -3213,6 +3215,7 @@ document.addEventListener('click', async e=>{
     const sk=Math.max(0,+$('#snSkins').value||0), gm=Math.max(0,+$('#snGame').value||0), g=games();
     const ed=S.sEdit?sideRound('sr:'+S.sEdit):null, id=ed?ed.id:`${date}-${Math.random().toString(36).slice(2,7)}`;
     const doc={...(ed||{}), ...(ed && ed.date!==date ? {gcode:null, gUntilMs:null} : {}), id, date, course, time:toHrs($('#snTime').value), teeBox:$('#snTee').value.trim(), teeTimes:Math.max(0,Math.min(20,parseInt($('#snTT').value)||0)), perTee:Math.max(1,Math.min(5,parseInt($('#snPer').value)||4)), fee:($('#snFee')?.value||'').trim(), buyIn:{skins:sk, ctp:gm, ctpShare:gm}, ...(ed?{}:{by:S.meFull||'', byPid:meId()||'', createdAt:new Date().toISOString()}), updatedAt:new Date().toISOString()};
+    const org=$('#snOrg')?.value; if (ed && isAdmin() && org && org!==ed.byPid && PBY[org]){ doc.byPid=org; doc.by=shortName(PBY[org].name); doc.orgSet={by:S.meFull||'', at:new Date().toISOString()}; }
     b.disabled=true; m.textContent='Saving…';
     try{ await S.db.doc('side/'+id).set(doc); S.side[id]=doc;
       if (!ed && meId() && PBY[meId()]) await S.db.doc(`side/${id}/players/${meId()}`).set({pid:meId(), name:sname(meId()), skins:true, ctp:true, addedBy:S.meFull||'', at:new Date().toISOString()});
