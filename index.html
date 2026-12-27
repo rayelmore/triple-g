@@ -2931,6 +2931,7 @@ V.snew = () => {
     <div class="row"><label style="flex:1">Tee time<input type="time" id="snTime" value="${esc(ed?.time?fromHrs(ed.time):'')}"></label><label style="flex:1">Tee box <span class="muted small">(optional)</span><input type="text" id="snTee" value="${esc(ed?.teeBox||'')}" placeholder="e.g. White"></label></div>
     <div class="row"><label style="flex:1">Tee times booked <span class="muted small">(optional)</span><input type="number" id="snTT" min="0" max="20" inputmode="numeric" value="${esc(ed?.teeTimes||'')}" placeholder="e.g. 2"></label><label style="flex:1">Players per tee time<input type="number" id="snPer" min="1" max="5" inputmode="numeric" value="${esc(ed?.perTee||4)}"></label></div>
     <div class="small muted">Sign-ups stop when every spot is filled. Leave tee times blank for no limit.</div>
+    <label>Cost <span class="muted small">(optional — green fee, cart, etc.)</span><input type="text" id="snFee" value="${esc(ed?.fee||'')}" placeholder="e.g. $45 with cart" autocomplete="off"></label>
     <div class="small muted" style="margin-top:4px"><b>Buy-ins</b> (same as Wednesday unless you change them)</div>
     <div class="row"><label style="flex:1">Skins $<input type="number" id="snSkins" min="0" max="100" inputmode="numeric" value="${esc(b.skins)}"></label><label style="flex:1">Closest to pin $<input type="number" id="snGame" min="0" max="100" inputmode="numeric" value="${esc(b.ctp)}"></label></div>
     <div class="small muted">Side rounds play skins and closest to the pin only. There's no quota game.</div>
@@ -2948,7 +2949,9 @@ function sideScoreHTML(r, k){
   const ids0=myGroup(k), ids=ids0?ids0.filter(id=>L[id]):null;
   if (!ids || !ids.length || S.sPick){
     const sel=new Set((S.sPick||ids||[]).filter(id=>L[id]));
-    return `<h2 style="margin:6px 0 2px">Select up to five players to score for</h2><div class="small muted">${inR.length} in this round · ${sel.size} selected</div>
+    const SG=spGroups(r), mine=SG.findIndex(g=>g.includes(meId()));
+    const quick = SG.length ? `<section class="card"><h2>Score a group</h2><div class="small muted">Tap your group to start scoring it.</div><div class="list" style="margin-top:6px">${SG.map((g,i)=>`<button class="li" data-spgrp="${i}" style="grid-template-columns:auto 1fr;text-align:left;width:100%;background:none;border:0;border-bottom:1px solid var(--line);cursor:pointer;color:inherit;font:inherit"><b>${spTee(r,i)}</b><span>${g.map(id=>esc(sname(id))).join(', ')}${i===mine?' <span class="pill good">Your group</span>':''}</span></button>`).join('')}</div><div class="small muted" style="margin-top:6px">Or pick players yourself below.</div></section>` : '';
+    return `${quick}<h2 style="margin:6px 0 2px">Select up to five players to score for</h2><div class="small muted">${inR.length} in this round · ${sel.size} selected</div>
     ${inR.length?'':'<div class="banner">No one has joined yet. Add players on the Players tab first.</div>'}
     <div class="row"><button class="btn" id="sPickGo" ${sel.size?'':'disabled'}>Start scoring</button>${ids&&ids.length?'<button class="btn ghost" id="sPickCancel">Cancel</button>':''}</div>
     <div class="card" style="padding:0 14px"><div class="pick2">${inR.sort((a,b)=>sname(a).localeCompare(sname(b))).map(id=>`<label class="${sel.has(id)?'on':''}"><input type="checkbox" data-spk="${id}" ${sel.has(id)?'checked':''} ${!sel.has(id)&&sel.size>=5?'disabled':''}><span>${esc(sname(id))}</span><span class="muted small">${esc(sideFull(id))}</span></label>`).join('')}</div></div>`;
@@ -3017,18 +3020,20 @@ function guestLinkHTML(r){
     <div class="small muted">Lots of guests? Send guests a link so they can keep score without a login. It works for this round only, on ${esc(day)} until midnight, and you can turn it off anytime.</div>
     <button class="btn" id="sgOn" style="margin-top:8px">Share scoring link</button><div class="small" id="sgMsg" role="status"></div></section>`;
 }
+async function guestLinkEnable(r, extra){
+  const L=S.live['sr:'+r.id]||{}, pars=courseInfo(r.course).pars;
+  const code=Array.from(crypto.getRandomValues(new Uint8Array(24)), x=>'abcdefghijklmnopqrstuvwxyz0123456789'[x%36]).join('');
+  for (const [id,v] of Object.entries(L)) if (!v.guest && !v.name) await S.db.doc(`side/${r.id}/players/${id}`).set({...v, name:sname(id)});
+  const doc={...r, ...(extra||{}), gcode:code, gUntilMs:new Date(r.date+'T23:59:59').getTime(), gPars:pars, gPts:ptTable(), gOn:{by:S.meFull||'', at:new Date().toISOString()}};
+  await S.db.doc('side/'+r.id).set(doc); S.side[r.id]=doc; return doc;
+}
 async function guestLinkClick(b, r){
   const k='sr:'+r.id, L=S.live[k]||{}, msg=live$('sgMsg');
   if (b.id==='sgOn'){
     const pars=courseInfo(r.course).pars;
     if (!pars){ msg.textContent='Set this course’s pars first (More → Course Pars), so guests can score.'; return; }
     b.disabled=true; msg.textContent='Turning on…';
-    const code=Array.from(crypto.getRandomValues(new Uint8Array(24)), x=>'abcdefghijklmnopqrstuvwxyz0123456789'[x%36]).join('');
-    try{
-      for (const [id,v] of Object.entries(L)) if (!v.guest && !v.name) await S.db.doc(`side/${r.id}/players/${id}`).set({...v, name:sname(id)});
-      const doc={...r, gcode:code, gUntilMs:new Date(r.date+'T23:59:59').getTime(), gPars:pars, gPts:ptTable(), gOn:{by:S.meFull||'', at:new Date().toISOString()}};
-      await S.db.doc('side/'+r.id).set(doc); S.side[r.id]=doc; render();
-    }catch(err){ b.disabled=false; msg.textContent=noWriteC; }
+    try{ await guestLinkEnable(r); render(); }catch(err){ b.disabled=false; msg.textContent=noWriteC; }
     return;
   }
   if (b.id==='sgOff'){
@@ -3046,7 +3051,7 @@ async function guestLinkClick(b, r){
 V.sround = () => {
   const r = sideRound(sideKey()); if (!r) return `<main><a href="#side" class="small">← Side Rounds</a><div class="card">${S.dbStatus==='ready' && S.sideLoaded?'This side round was not found. It may have been deleted.':'Loading…'}</div></main>`;
   const k=sideKey(); sideSub(r.id); const L=S.live[k]||{}, me=meId(), tab=S.sTab||'players', ids=Object.keys(L).sort((a,b)=>sname(a).localeCompare(sname(b)));
-  const tabs=[['players',`Players (${ids.length}${sideCap(r)?'/'+sideCap(r):''})`],['score','Score'],['board','Leaderboard'],['pay','Payouts']];
+  const tabs=[['players',`Players (${ids.length}${sideCap(r)?'/'+sideCap(r):''})`],['groups','Groups'],['score','Score'],['board','Leaderboard'],['pay','Payouts']];
   let body='';
   if (tab==='players'){
     const pool=SEED.players.filter(p=>!p.guest && !p.inactive && !L[p.id] && !String(p.id).startsWith('sg_')).sort((a,b)=>shortName(a.name).localeCompare(shortName(b.name)));
@@ -3063,15 +3068,116 @@ V.sround = () => {
     ${!full&&(sideCan(r)||L[me])?`<section class="card"><h2>Add a member</h2><div class="row"><select id="sAddWho" aria-label="Member" style="flex:1"><option value="">Choose a member…</option>${pool.map(p=>`<option value="${p.id}">${esc(shortName(p.name))}</option>`).join('')}</select><button class="btn" id="sAdd">Add</button></div></section>`:''}
     ${!full&&(L[me]||sideCan(r))?`<section class="card"><h2>Add a guest</h2><div class="row"><input type="text" id="sgFirst" placeholder="First name" aria-label="Guest first name" style="flex:1"><input type="text" id="sgLast" placeholder="Last name" aria-label="Guest last name" style="flex:1"><button class="btn" id="sAddGuest">Add guest</button></div><div class="small muted">Guests play skins and closest to the pin, same as everyone else.</div></section>`:''}`;
     body += sideCan(r) ? guestLinkHTML(r) : '';
-  } else if (tab==='score') body = sideScoreHTML(r, k);
+  } else if (tab==='groups') body = spHTML(r, k);
+  else if (tab==='score') body = sideScoreHTML(r, k);
   else if (tab==='board') body = sideBoardHTML(r, k);
   else body = payoutsHTML(k, sidePayRows(k));
   return `${scModal()}<main><a href="#side" class="small">← Side Rounds</a>
   <div class="pagehead"><h1 style="font-size:24px">${esc(r.course||'Side round')}</h1>${sideCan(r)?'<a class="btn ghost" href="#snew" data-sedit="1" style="padding:6px 12px">Settings</a>':''}</div>
-  <div class="muted">${sideWhen(r)}${r.teeBox?' · '+esc(r.teeBox)+' tees':''} · side round (doesn't count toward Wednesday)</div>${dbNote()}
+  <div class="muted">${sideWhen(r)}${r.teeBox?' · '+esc(r.teeBox)+' tees':''}${r.fee?' · '+esc(r.fee):''} · side round (doesn't count toward Wednesday)</div>${dbNote()}
   <div class="seg" style="margin:12px 0">${tabs.map(([t,lbl])=>`<button data-stab="${t}" aria-pressed="${t===tab}">${lbl}</button>`).join('')}</div>
   ${body}</main>`;
 };
+
+/* ---- Side round groups (pairings): the organizer or a leader groups the players, then texts the round out.
+   Saved on the side round as pairs:{groups:[{ids}], interval}. Everyone in the round can see the groups. ---- */
+const spMax = r => Math.max(2, Math.min(5, +(r&&r.perTee)||4));
+const spSaved = r => (r && r.pairs && Array.isArray(r.pairs.groups)) ? r.pairs : null;
+function spGroups(r){ const L=S.live['sr:'+r.id]||{}, P=spSaved(r); if (!P) return [];
+  return P.groups.map(g=>(Array.isArray(g)?g:(g&&g.ids)||[]).filter(id=>L[id])).filter(g=>g.length); }
+const spTee = (r, i, iv) => r.time ? teeAt(r.time, i, iv || spSaved(r)?.interval || 8) : `Group ${i+1}`;
+function spDraft(r){
+  if (!S.spD || S.spD.rid!==r.id){ const P=spSaved(r); S.spD={rid:r.id, groups:spGroups(r).map(g=>[...g]), interval:P?.interval||8, dirty:false}; }
+  const L=S.live['sr:'+r.id]||{}; S.spD.groups=S.spD.groups.map(g=>g.filter(id=>L[id]));
+  return S.spD;
+}
+// Make even groups; a guest stays with the player who added him when there's room
+function spMake(r){
+  const L=S.live['sr:'+r.id]||{}, max=spMax(r), ids=Object.keys(L), units=[], kids={};
+  ids.forEach(id=>{ const v=L[id]; if (v.guest && v.host && L[v.host]) (kids[v.host]=kids[v.host]||[]).push(id); });
+  ids.forEach(id=>{ const v=L[id]; if (v.guest && v.host && L[v.host]) return; const u=[id, ...(kids[id]||[])]; while (u.length) units.push(u.splice(0,max)); });
+  for (let i=units.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [units[i],units[j]]=[units[j],units[i]]; }
+  units.sort((a,b)=>b.length-a.length);
+  const groups=Array.from({length:Math.max(1,Math.ceil(ids.length/max))},()=>[]);
+  units.forEach(u=>{ let g=groups.filter(x=>x.length+u.length<=max).sort((a,b)=>a.length-b.length)[0];
+    if (g) g.push(...u); else u.forEach(id=>{ const t=[...groups].sort((a,b)=>a.length-b.length)[0]; t.push(id); }); });
+  return groups.filter(g=>g.length);
+}
+function spText(r){
+  const G=gamesFor('sr:'+r.id), groups=spGroups(r), day=fmt(r.date,{weekday:'long',month:'long',day:'numeric'});
+  const L=[`Triple-G Side Round`, day, r.course||'Course'];
+  if (r.time) L.push(`First tee: ${fmtTee(r.time)}`);
+  if (r.teeBox) L.push(`Tees: ${r.teeBox}`);
+  L.push(`Cost: ${r.fee?r.fee+' · ':''}Skins $${G.skins} · Closest to the pin $${G.ctp}`);
+  if (groups.length){ L.push('', 'PAIRINGS'); groups.forEach((g,i)=>L.push(`${spTee(r,i)} – ${g.map(sideFull).join(', ')}`)); }
+  if (guestLinkOn(r)) L.push('', `Keep score on your phone, no login needed (link works through ${fmt(r.date,{weekday:'short',month:'short',day:'numeric'})}):`, guestLinkURL(r), 'Triple-G members can also score in the app.');
+  else L.push('', 'Score in the Triple-G app.');
+  return L.join('\n');
+}
+function spHTML(r, k){
+  const L=S.live[k]||{}, ids=Object.keys(L), can=sideCan(r), saved=spGroups(r), max=spMax(r);
+  const placedS=new Set(saved.flat()), outS=ids.filter(id=>!placedS.has(id));
+  const view = `<section class="card"><div class="pagehead"><h2 style="margin:0">Groups</h2>${saved.length?`<span class="small muted">${saved.length} group${saved.length>1?'s':''} · ${placedS.size} players</span>`:'<span class="pill warn">Not set</span>'}</div>
+    ${saved.length?saved.map((g,i)=>`<div class="li" style="grid-template-columns:90px 1fr"><b>${spTee(r,i)}</b><span>${g.map(id=>esc(sname(id))+(id===meId()?' <span class="small muted">(you)</span>':'')).join(', ')}</span></div>`).join('')
+      :`<div class="muted small" style="margin-top:6px">${can?'No groups yet. Make them below.':'The organizer hasn’t set the groups yet.'}</div>`}
+    ${saved.length&&outS.length?`<div class="banner" style="margin-top:8px">Not in a group yet: ${outS.map(id=>esc(sname(id))).join(', ')}.</div>`:''}
+    ${sideCap(r)&&saved.length>(+r.teeTimes||99)?`<div class="banner" style="margin-top:8px">There are ${saved.length} groups but only ${r.teeTimes} tee times booked.</div>`:''}</section>`;
+  if (!can) return view;
+  const st=spDraft(r), placed=new Set(st.groups.flat()), waiting=ids.filter(id=>!placed.has(id)).sort((a,b)=>sname(a).localeCompare(sname(b)));
+  const editor = `<section class="card"><div class="pagehead"><h2 style="margin:0">Make groups</h2>${st.dirty?'<span class="pill warn">Not saved</span>':''}</div>
+    <div class="small muted">${ids.length} player${ids.length===1?'':'s'} in this round · up to ${max} per group. Guests stay with the player who added them when there's room.</div>
+    <div class="row" style="margin-top:10px"><button class="btn" id="spMake" ${ids.length?'':'disabled'}>${st.groups.some(g=>g.length)?'Remake groups':'Make groups'}</button><button class="btn ghost" id="spNew">+ New group</button></div>
+    ${r.time?`<div class="row" style="margin-top:10px"><label for="spInt" class="small">Minutes between tee times</label><input type="number" id="spInt" class="sm" min="5" max="20" value="${st.interval}"></div>`:'<div class="small muted" style="margin-top:8px">Add a tee time in Settings to show tee times by group.</div>'}</section>
+  ${st.groups.map((g,gi)=>`<div class="grp"><h3><span>Group ${gi+1}${r.time?' · '+spTee(r,gi,st.interval):''}</span><span class="muted small">${g.length} player${g.length===1?'':'s'}</span></h3>
+    ${g.length?g.map(id=>`<div class="pl">${avatar(PBY[id]||{name:sideFull(id)},true)}<span>${esc(sideFull(id))}${L[id]?.guest?' <span class="muted small">guest</span>':''}</span>
+      <select data-spmv="${id}" aria-label="Move ${esc(sname(id))}">${st.groups.map((gg,x)=>`<option value="${x}"${x===gi?' selected':''}${x!==gi&&gg.length>=max?' disabled':''}>Grp ${x+1}${x!==gi&&gg.length>=max?' (full)':''}</option>`).join('')}</select>
+      <button class="xbtn" data-sprm="${id}" aria-label="Take ${esc(sname(id))} out of the group">×</button></div>`).join(''):`<div class="small muted">Empty. Add a player below${st.groups.length>1?' or ':''}${st.groups.length>1?`<button class="linkbtn" data-spdel="${gi}">remove this group</button>`:''}.</div>`}</div>`).join('')}
+  ${waiting.length?`<section class="card"><h2>Not in a group (${waiting.length})</h2>${waiting.map(id=>`<div class="pl">${avatar(PBY[id]||{name:sideFull(id)},true)}<span>${esc(sideFull(id))}</span>
+      <select data-spmv="${id}" aria-label="Put ${esc(sname(id))} in a group"><option value="">Add to…</option>${st.groups.map((gg,x)=>`<option value="${x}"${gg.length>=max?' disabled':''}>Grp ${x+1}${gg.length>=max?' (full)':''}</option>`).join('')}</select><span></span></div>`).join('')}</section>`:''}
+  <div class="row"><button class="btn gold" id="spSave" ${S.dbStatus==='ready'&&st.groups.some(g=>g.length)?'':'disabled'}>Save groups</button>${st.dirty?'<button class="btn ghost" id="spUndo">Undo changes</button>':''}<span class="small" id="spMsg" role="status"></span></div>`;
+  const pars=courseInfo(r.course).pars;
+  const share = saved.length ? `<section class="card" style="border:2px solid var(--gold)"><h2>Text the round</h2>
+    <div class="small muted">Everything players need: date, course, tee time, tees, cost, groups${guestLinkOn(r)?' and the scoring link':''}. You can change the wording before sending.</div>
+    ${!guestLinkOn(r)?`<div class="small" style="margin-top:6px">${r.date<todayISO()?'This round is over, so the scoring link isn’t included.':!pars?`Set this course’s pars (More → Course Pars) to include a scoring link for guests.`:'The guest scoring link is off. <button class="linkbtn" id="spLinkOn">Turn it on and add it</button>'}</div>`:''}
+    <textarea id="spTxt" rows="12" style="width:100%;margin-top:8px;font:14px/1.4 var(--body,inherit)">${esc(S.spTxt&&S.spTxt.rid===r.id?S.spTxt.v:spText(r))}</textarea>
+    <div class="row" style="margin-top:8px"><button class="btn gold" id="spSms">Text it</button>${navigator.share?'<button class="btn ghost" id="spShare">Share… (WhatsApp, etc.)</button>':''}<button class="btn ghost" id="spCopy">Copy</button>${S.spTxt&&S.spTxt.rid===r.id?'<button class="linkbtn" id="spReset">Start over</button>':''}</div>
+    <div class="small" id="spShMsg" role="status"></div>
+    <div class="small muted" style="margin-top:4px">“Text it” opens your phone’s Messages app with the text filled in. Pick your group text or the players, then send.</div></section>` : '';
+  return view + share + editor;
+}
+document.addEventListener('change', e=>{ const t=e.target; if (route()!=='sround' || !t.dataset) return;
+  const r=sideRound(sideKey()); if (!r || !sideCan(r)) return;
+  if (t.dataset.spmv!==undefined && t.value!==''){ const st=spDraft(r), id=t.dataset.spmv, to=st.groups[+t.value];
+    if (!to || to.includes(id)) return; if (to.length>=spMax(r)){ render(); return; }
+    st.groups=st.groups.map(g=>g.filter(x=>x!==id)); to.push(id); st.dirty=true; render(); }
+  else if (t.id==='spInt'){ const st=spDraft(r); st.interval=Math.max(5,Math.min(20,+t.value||8)); st.dirty=true; render(); }
+});
+document.addEventListener('input', e=>{ if (e.target.id==='spTxt'){ S.spTxt={rid:S.sideId, v:e.target.value}; } });
+document.addEventListener('click', async e=>{ const b=e.target.closest('#spMake,#spNew,[data-sprm],[data-spdel],#spSave,#spUndo,#spSms,#spShare,#spCopy,#spReset,#spLinkOn'); if (!b || route()!=='sround') return;
+  const r=sideRound(sideKey()); if (!r || !sideCan(r)) return; const st=spDraft(r);
+  const txt=()=>($('#spTxt')?.value||spText(r));
+  if (b.id==='spMake'){ if (st.groups.some(g=>g.length) && !await ask('Remake all the groups? This replaces the groups you have now.')) return; st.groups=spMake(r); st.dirty=true; render(); return; }
+  if (b.id==='spNew'){ st.groups.push([]); st.dirty=true; render(); return; }
+  if (b.dataset.sprm){ st.groups=st.groups.map(g=>g.filter(x=>x!==b.dataset.sprm)); st.dirty=true; render(); return; }
+  if (b.dataset.spdel!==undefined){ st.groups.splice(+b.dataset.spdel,1); st.dirty=true; render(); return; }
+  if (b.id==='spUndo'){ S.spD=null; render(); return; }
+  if (b.id==='spReset'){ S.spTxt=null; render(); return; }
+  if (b.id==='spSave'){ const m=live$('spMsg'), groups=st.groups.filter(g=>g.length);
+    b.disabled=true; m.textContent='Saving…';
+    const pairs={groups:groups.map(ids=>({ids})), interval:st.interval, by:S.meFull||'', at:new Date().toISOString()};
+    try{
+      const pars=courseInfo(r.course).pars;
+      if (!guestLinkOn(r) && pars && r.date>=todayISO()) await guestLinkEnable(r, {pairs});   // the text will carry the guest scoring link
+      else { const doc={...r, pairs}; await S.db.doc('side/'+r.id).set(doc); S.side[r.id]=doc; }
+      S.spD=null; S.spTxt=null; m.textContent=''; render(); live$('spMsg').textContent=''; live$('spShMsg').textContent='Groups saved. Your text is ready — tap Text it.';
+      document.getElementById('spTxt')?.scrollIntoView({block:'center'});
+    }catch(err){ b.disabled=false; m.textContent=noWriteC; }
+    return; }
+  if (b.id==='spLinkOn'){ b.disabled=true; try{ await guestLinkEnable(r); S.spTxt=null; render(); }catch(err){ b.disabled=false; live$('spShMsg').textContent=noWriteC; } return; }
+  if (b.id==='spSms'){ location.href='sms:?&body='+encodeURIComponent(txt()); return; }
+  if (b.id==='spShare'){ try{ await navigator.share({text:txt()}); }catch(err){} return; }
+  if (b.id==='spCopy'){ const msg=live$('spShMsg'); try{ await navigator.clipboard.writeText(txt()); msg.textContent='Copied. Paste it in a text or WhatsApp.'; }catch(err){ const el=$('#spTxt'); el.select(); msg.textContent='Press and hold the text to copy it.'; } return; }
+});
 
 async function sideSaveHole(){
   const r=sideRound(sideKey()), k=sideKey(), pars=courseInfo(r.course).pars, L=S.live[k]||{}, hole=S.sHole||1, ids=(myGroup(k)||[]).filter(id=>L[id]);
@@ -3095,7 +3201,7 @@ async function sideRemovePlayer(r, id){
   await S.db.doc(`side/${r.id}/players/${id}`).delete();
 }
 document.addEventListener('click', async e=>{
-  const b=e.target.closest('[data-sopen],[data-snew],[data-sedit],#sMore,[data-stab],#sJoin,#sAdd,#sAddGuest,[data-srm],#snSave,#snDel,#sPickGo,#sPickCancel,#sPickOpen,[data-sinc],#sSave,#sClear,#sCtpAdd,[data-sctpdel],[data-sgoh],#sv9,#sv18,#sReopen,[data-sopenrow],#sgOn,#sgOff,#sgShare,#sgCopy'); if (!b) return;
+  const b=e.target.closest('[data-sopen],[data-snew],[data-sedit],#sMore,[data-stab],[data-spgrp],#sJoin,#sAdd,#sAddGuest,[data-srm],#snSave,#snDel,#sPickGo,#sPickCancel,#sPickOpen,[data-sinc],#sSave,#sClear,#sCtpAdd,[data-sctpdel],[data-sgoh],#sv9,#sv18,#sReopen,[data-sopenrow],#sgOn,#sgOff,#sgShare,#sgCopy'); if (!b) return;
   if (b.dataset.sopen){ if (S.sideId!==b.dataset.sopen){ S.sLbMode='all'; S.mPickOpen=false; S.mPick=null; } S.sideId=b.dataset.sopen; S.sTab = (b.dataset.sscore && sideRound('sr:'+S.sideId)?.date===todayISO()) ? 'score' : 'players'; /* side rounds always open on Players; the Score shortcut on Home still goes to Score */ S.sHole=1; S.sDraft=null; S.sPick=null; S.sOpenRow=null; return; }
   if (b.dataset.snew){ S.sEdit=null; return; }
   if (b.dataset.sedit){ S.sEdit=S.sideId; return; }
@@ -3107,7 +3213,7 @@ document.addEventListener('click', async e=>{
     if (!date || !course){ m.textContent='Enter the date and course.'; return; }
     const sk=Math.max(0,+$('#snSkins').value||0), gm=Math.max(0,+$('#snGame').value||0), g=games();
     const ed=S.sEdit?sideRound('sr:'+S.sEdit):null, id=ed?ed.id:`${date}-${Math.random().toString(36).slice(2,7)}`;
-    const doc={...(ed||{}), ...(ed && ed.date!==date ? {gcode:null, gUntilMs:null} : {}), id, date, course, time:toHrs($('#snTime').value), teeBox:$('#snTee').value.trim(), teeTimes:Math.max(0,Math.min(20,parseInt($('#snTT').value)||0)), perTee:Math.max(1,Math.min(5,parseInt($('#snPer').value)||4)), buyIn:{skins:sk, ctp:gm, ctpShare:gm}, ...(ed?{}:{by:S.meFull||'', byPid:meId()||'', createdAt:new Date().toISOString()}), updatedAt:new Date().toISOString()};
+    const doc={...(ed||{}), ...(ed && ed.date!==date ? {gcode:null, gUntilMs:null} : {}), id, date, course, time:toHrs($('#snTime').value), teeBox:$('#snTee').value.trim(), teeTimes:Math.max(0,Math.min(20,parseInt($('#snTT').value)||0)), perTee:Math.max(1,Math.min(5,parseInt($('#snPer').value)||4)), fee:($('#snFee')?.value||'').trim(), buyIn:{skins:sk, ctp:gm, ctpShare:gm}, ...(ed?{}:{by:S.meFull||'', byPid:meId()||'', createdAt:new Date().toISOString()}), updatedAt:new Date().toISOString()};
     b.disabled=true; m.textContent='Saving…';
     try{ await S.db.doc('side/'+id).set(doc); S.side[id]=doc;
       if (!ed && meId() && PBY[meId()]) await S.db.doc(`side/${id}/players/${meId()}`).set({pid:meId(), name:sname(meId()), skins:true, ctp:true, addedBy:S.meFull||'', at:new Date().toISOString()});
@@ -3130,6 +3236,7 @@ document.addEventListener('click', async e=>{
   else if (b.dataset.srm){ const id=b.dataset.srm, v=sidePl(id), sc=v&&v.holes&&Object.keys(v.holes).length;
     if (!await ask(`Remove ${sname(id)} from this side round?${sc?' Their scores for this round will be deleted.':''}`)) return;
     try{ await sideRemovePlayer(r, id); }catch(err){ live$('sPlMsg').textContent=noWriteC; } }
+  else if (b.dataset.spgrp!==undefined){ const g=(spGroups(r)[+b.dataset.spgrp]||[]).slice(0,5); if (g.length){ setGroup(k, g); S.sPick=null; S.sDraft=null; render(); scrollTo(0,0); } }
   else if (b.id==='sPickGo'){ setGroup(k, [...(S.sPick||myGroup(k)||[])].filter(id=>(S.live[k]||{})[id]).slice(0,5)); S.sPick=null; S.sDraft=null; render(); scrollTo(0,0); }
   else if (b.id==='sPickCancel'){ S.sPick=null; render(); }
   else if (b.id==='sPickOpen'){ S.sPick=[...(myGroup(k)||[])]; render(); scrollTo(0,0); }
@@ -3731,6 +3838,8 @@ async function guestView(param){
     const pick = (G.pick||[]).filter(id=>G.P[id]);
     if (!G.pick || !pick.length){
       const sel = new Set(G.sel||[]);
+      const GR = (r.pairs && Array.isArray(r.pairs.groups) ? r.pairs.groups : []).map(g=>(Array.isArray(g)?g:(g&&g.ids)||[]).filter(id=>G.P[id])).filter(g=>g.length);
+      if (GR.length) h += `<section class="card"><h2>Tap your group</h2><div class="list" style="margin-top:6px">${GR.map((g,i)=>`<button class="li" data-ggrp="${i}" style="grid-template-columns:auto 1fr;text-align:left;width:100%;background:none;border:0;border-bottom:1px solid var(--line);cursor:pointer;color:inherit;font:inherit"><b>Group ${i+1}</b><span>${g.map(id=>esc(nm(id))).join(', ')}</span></button>`).join('')}</div><div class="small muted" style="margin-top:6px">Or pick players yourself below.</div></section>`;
       h += `<section class="card"><h2>Who are you scoring?</h2><div class="small muted">Pick up to 5 players in your group.</div><div class="list" style="margin-top:8px">
         ${ids.length ? ids.map(id=>`<label class="li" style="grid-template-columns:auto 1fr;align-items:center"><input type="checkbox" data-gpk="${esc(id)}" ${sel.has(id)?'checked':''}><span class="name">${esc(nm(id))}</span></label>`).join('') : '<div class="muted small">No players in this round yet. Ask the organizer to add them.</div>'}
         </div><button class="btn big" id="gGo" style="width:100%;margin-top:10px" ${sel.size?'':'disabled'}>Start scoring</button><div class="small" role="status">${esc(G.msg)}</div></section>`;
@@ -3787,8 +3896,9 @@ async function guestView(param){
     const s = new Set(G.sel||[]); if (c.checked){ if (s.size>=5){ c.checked=false; G.msg='Up to 5 players.'; draw(); return; } s.add(c.dataset.gpk); } else s.delete(c.dataset.gpk);
     G.sel=[...s]; G.msg=''; draw(); });
   box.addEventListener('click', async e => {
-    const b = e.target.closest('#gGo,#gChange,[data-gh],[data-ginc],#gSave,#gCtpAdd,[data-gcdel],#gV9,#gFinish,#gReopen'); if (!b || dead) return;
+    const b = e.target.closest('[data-ggrp],#gGo,#gChange,[data-gh],[data-ginc],#gSave,#gCtpAdd,[data-gcdel],#gV9,#gFinish,#gReopen'); if (!b || dead) return;
     const P = pars();
+    if (b.dataset.ggrp!==undefined){ const g=((G.r.pairs&&G.r.pairs.groups)||[]).map(x=>(Array.isArray(x)?x:(x&&x.ids)||[]).filter(id=>G.P[id])).filter(x=>x.length)[+b.dataset.ggrp]; if (g){ G.sel=g.slice(0,5); b.id='gGo'; } else return; }
     if (b.id==='gGo'){ G.pick=[...(G.sel||[])].slice(0,5); savePick(); G.hole = (()=>{ for (let n=1;n<=18;n++) if (!G.pick.every(id=>G.P[id]&&G.P[id].holes&&G.P[id].holes[n])) return n; return 18; })(); G.draft=null; G.msg=''; draw(); scrollTo(0,0); return; }
     if (b.id==='gChange'){ G.sel=[...(G.pick||[])]; G.pick=null; savePick(); G.msg=''; draw(); return; }
     if (b.dataset.gh){ G.hole=+b.dataset.gh; G.draft=null; G.msg=''; draw(); return; }
