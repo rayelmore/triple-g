@@ -2742,7 +2742,7 @@ document.addEventListener('change', async e=>{ const t=e.target; if (!t.dataset 
 const CH_OWNERS = ['ray.elmore@powerflightgolf.com','ray.elmore@gmail.com'];   // must match firestore.rules
 const isOwner = () => isAdmin() && CH_OWNERS.includes((S.email||'').toLowerCase());
 const CH_AREA = { treasury:'Treasury', gcpay:'Game day payments', dues:'Dues', live:'Live scores', ctp:'Closest to the pin', courses:'Course pars', settings:'Settings', pairings:'Pairings', approvals:'Expense approvals', requests:'Expense requests', rounds:'Finalized rounds', roster:'Members', sched:'Schedule', users:'Logins & roles', checkins:'Check-ins', guests:'Guests', side:'Ad hoc rounds', photos:'Photos', ethics:'Code of Ethics' };
-const CH_FIELD = { byPid:'Organizer', noAuto:'No auto list', honorary:'Honorary', reason:'Reason', date:'Date', paid:'Paid', amt:'Amount', kind:'Game', amount:'Amount', method:'How paid', paidOn:'Date paid', year:'Year', pid:'Player', hole:'Hole', status:'Status', skins:'Skins', ctp:'Closest to pin', course:'Course', time:'Time', teeTimes:'Tee times', teeBox:'Tee box', notes:'Notes', cancelled:'Cancelled', deleted:'Deleted', role:'Role', first:'First name', last:'Last name', nick:'Nickname', email:'Email', phone:'Phone', member:'Member', auto:'Auto-included', inactive:'Inactive', groups:'Groups', ft:'Feet', inch:'Inches', pts:'Points', gross:'Gross', toPar:'To par', thru:'Thru', amount:'Amount', what:'What', who:'Who', body:'Letter text', img:'Photo', scores:'Scores', finalized:'Finalized' };
+const CH_FIELD = { byPid:'Organizer', paid:'Paid', noAuto:'No auto list', honorary:'Honorary', reason:'Reason', date:'Date', paid:'Paid', amt:'Amount', kind:'Game', amount:'Amount', method:'How paid', paidOn:'Date paid', year:'Year', pid:'Player', hole:'Hole', status:'Status', skins:'Skins', ctp:'Closest to pin', course:'Course', time:'Time', teeTimes:'Tee times', teeBox:'Tee box', notes:'Notes', cancelled:'Cancelled', deleted:'Deleted', role:'Role', first:'First name', last:'Last name', nick:'Nickname', email:'Email', phone:'Phone', member:'Member', auto:'Auto-included', inactive:'Inactive', groups:'Groups', ft:'Feet', inch:'Inches', pts:'Points', gross:'Gross', toPar:'To par', thru:'Thru', amount:'Amount', what:'What', who:'Who', body:'Letter text', img:'Photo', scores:'Scores', finalized:'Finalized' };
 const CH_VERB = { add:'Added', edit:'Changed', delete:'Removed', save:'Saved' };
 const chArea = p => CH_AREA[String(p).split('/')[0]] || String(p).split('/')[0];
 const chWho = e => (S.users && S.users[e.uid] && S.users[e.uid].name) || e.name || e.email || 'Unknown';
@@ -3053,7 +3053,7 @@ async function guestLinkClick(b, r){
 V.sround = () => {
   const r = sideRound(sideKey()); if (!r) return `<main><a href="#side" class="small">← Side Rounds</a><div class="card">${S.dbStatus==='ready' && S.sideLoaded?'This side round was not found. It may have been deleted.':'Loading…'}</div></main>`;
   const k=sideKey(); sideSub(r.id); const L=S.live[k]||{}, me=meId(), tab=S.sTab||'players', ids=Object.keys(L).sort((a,b)=>sname(a).localeCompare(sname(b)));
-  const tabs=[['players',`Players (${ids.length}${sideCap(r)?'/'+sideCap(r):''})`],['groups','Groups'],['score','Score'],['board','Leaderboard'],['pay','Payouts']];
+  const tabs=[['players',`Players (${ids.length}${sideCap(r)?'/'+sideCap(r):''})`],['groups','Groups'],['score','Score'],['board','Leaderboard'],['pay','Payouts'],...(sideCan(r)?[['collect','Collect $']]:[])];
   let body='';
   if (tab==='players'){
     const pool=SEED.players.filter(p=>!p.guest && !p.inactive && !L[p.id] && !String(p.id).startsWith('sg_')).sort((a,b)=>shortName(a.name).localeCompare(shortName(b.name)));
@@ -3071,6 +3071,7 @@ V.sround = () => {
     ${!full&&(L[me]||sideCan(r))?`<section class="card"><h2>Add a guest</h2><div class="row"><input type="text" id="sgFirst" placeholder="First name" aria-label="Guest first name" style="flex:1"><input type="text" id="sgLast" placeholder="Last name" aria-label="Guest last name" style="flex:1"><button class="btn" id="sAddGuest">Add guest</button></div><div class="small muted">Guests play skins and closest to the pin, same as everyone else.</div></section>`:''}`;
     body += sideCan(r) ? guestLinkHTML(r) : '';
   } else if (tab==='groups') body = spHTML(r, k);
+  else if (tab==='collect' && sideCan(r)) body = scHTML(r, k);
   else if (tab==='score') body = sideScoreHTML(r, k);
   else if (tab==='board') body = sideBoardHTML(r, k);
   else body = payoutsHTML(k, sidePayRows(k));
@@ -3080,6 +3081,42 @@ V.sround = () => {
   <div class="seg" style="margin:12px 0">${tabs.map(([t,lbl])=>`<button data-stab="${t}" aria-pressed="${t===tab}">${lbl}</button>`).join('')}</div>
   ${body}</main>`;
 };
+
+/* ---- Side round money check-off (organizer + leaders): who has paid their skins / closest-to-the-pin buy-in.
+   Saved on the side round as paid:{'<pid>_skins'|'<pid>_ctp': {paid, amt, by, at}}, one field per mark. ---- */
+const scPaid = (r, pid, g) => !!(((r&&r.paid)||{})[pid+'_'+g]||{}).paid;
+function scHTML(r, k){
+  const L=S.live[k]||{}, G=gamesFor(k), f=S.scF||'all', grp={};
+  spGroups(r).forEach((g,i)=>g.forEach(id=>{ grp[id]=i+1; }));
+  const R=Object.keys(L).map(id=>{ const v=L[id]; return { id, name:sname(id), full:sideFull(id), guest:!!v.guest, grp:grp[id]||0,
+      skins: v.skins!==false ? +G.skins||0 : 0, ctp: v.ctp!==false ? +G.ctp||0 : 0, pS: scPaid(r,id,'skins'), pC: scPaid(r,id,'ctp') }; })
+    .map(x=>({...x, owe:(x.skins&&!x.pS?x.skins:0)+(x.ctp&&!x.pC?x.ctp:0)}))
+    .sort((a,b)=>(a.grp||99)-(b.grp||99) || a.name.localeCompare(b.name));
+  const due=R.reduce((a,x)=>a+x.skins+x.ctp,0), got=R.reduce((a,x)=>a+(x.pS?x.skins:0)+(x.pC?x.ctp:0),0), owing=R.filter(x=>x.owe);
+  const shown = f==='owe' ? owing : R;
+  const ids=new Set(R.map(x=>x.id)), stray=Object.entries(r.paid||{}).filter(([key,m])=>m&&m.paid&&(()=>{ const i=key.lastIndexOf('_'), pid=key.slice(0,i), g=key.slice(i+1); const v=L[pid]; return !v || v[g]===false; })());
+  const box=(x,g)=>{ const amt=g==='skins'?x.skins:x.ctp, on=g==='skins'?x.pS:x.pC; if (!amt) return '<span class="muted small">—</span>';
+    return `<label style="display:inline-flex;flex-direction:column;align-items:center;gap:2px;cursor:pointer;font-weight:700;font-size:12.5px"><input type="checkbox" data-scp="${esc(x.id)}|${g}|${amt}"${on?' checked':''} ${S.dbStatus==='ready'?'':'disabled'} style="width:26px;height:26px;margin:0">${money$(amt)}</label>`; };
+  const tile=(t,big,sub)=>`<div class="tile"><b>${t}</b><span style="font-size:22px;font-weight:800;color:var(--green-2)">${big}</span><span class="small muted">${sub}</span></div>`;
+  return `<div class="tiles">${tile('Collected', `${money$(got)} <span class="small muted">of ${money$(due)}</span>`, `${R.length-owing.length} of ${R.length} paid up`)}${tile('Still owed', money$(due-got), `${owing.length} player${owing.length===1?'':'s'}`)}</div>
+  <section class="card"><div class="pagehead"><h2 style="margin:0">Check off payments</h2><span class="small" id="scMsg" role="status"></span></div>
+    <div class="row" style="gap:6px;margin:6px 0">${[['all','Everyone'],['owe','Still owes']].map(([v,l])=>`<button class="btn ${f===v?'':'ghost'}" style="padding:6px 12px" data-scf="${v}">${l}</button>`).join('')}</div>
+    <div class="small muted" style="margin-bottom:6px">Tap the box when a player pays. Skins ${money$(G.skins)} · Closest to the pin ${money$(G.ctp)}. Who's in each game comes from the Players tab.</div>
+    <div class="tablewrap"><table class="compact"><thead><tr><th>Player</th><th style="text-align:center">Skins</th><th style="text-align:center">CTP</th></tr></thead><tbody>
+    ${shown.map(x=>`<tr style="background:${x.owe?'transparent':'var(--good-soft, rgba(46,125,50,.08))'}"><td><b>${esc(x.full)}</b><div class="small muted">${[x.grp?'Grp '+x.grp:'', x.guest?'Guest':'', x.owe?'Owes '+money$(x.owe):'Paid up'].filter(Boolean).join(' · ')}</div></td><td style="text-align:center">${box(x,'skins')}</td><td style="text-align:center">${box(x,'ctp')}</td></tr>`).join('')
+      || `<tr><td colspan="3" class="muted">${R.length?'Everyone has paid.':'No players in this round yet.'}</td></tr>`}
+    </tbody></table></div>
+    ${stray.length?`<div class="banner" style="margin-top:10px">Marked paid but no longer in that game (money to give back): ${stray.map(([key,m])=>{ const i=key.lastIndexOf('_'); return `${esc(sideFull(key.slice(0,i)))} · ${key.slice(i+1)==='skins'?'Skins':'CTP'} ${money$(m.amt||0)}`; }).join('; ')}</div>`:''}
+  </section>`;
+}
+document.addEventListener('click', e=>{ const b=e.target.closest('[data-scf]'); if (b && route()==='sround'){ S.scF=b.dataset.scf; render(); } });
+document.addEventListener('change', async e=>{ const t=e.target; if (!t.dataset || !t.dataset.scp || route()!=='sround') return;
+  const r=sideRound(sideKey()); if (!r || !sideCan(r)) return;
+  const [pid, g, amt]=t.dataset.scp.split('|'), on=t.checked, key=pid+'_'+g, mark={paid:on, amt:+amt, by:S.meFull||'', at:new Date().toISOString()};
+  const prev=(r.paid||{})[key]; r.paid={...(r.paid||{}), [key]:mark}; render();
+  try{ await S.db.doc('side/'+r.id).field('paid.'+key, mark); }
+  catch(err){ r.paid={...(r.paid||{})}; if (prev) r.paid[key]=prev; else delete r.paid[key]; render(); const m=live$('scMsg'); if (m) m.textContent='Couldn’t save. Try again.'; }
+});
 
 /* ---- Side round groups (pairings): the organizer or a leader groups the players, then texts the round out.
    Saved on the side round as pairs:{groups:[{ids}], interval}. Everyone in the round can see the groups. ---- */
@@ -3559,7 +3596,7 @@ window.bootDB = (db, prof, fbUser) => {
 <script type="module">
 /* ---------- Firebase: data + logins ---------- */
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
-import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, clearIndexedDbPersistence, terminate, collection, doc, onSnapshot, setDoc, deleteDoc, getDoc, getDocs, getDocFromCache, addDoc, query, orderBy, where, limit, increment } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, clearIndexedDbPersistence, terminate, collection, doc, onSnapshot, setDoc, updateDoc, deleteDoc, getDoc, getDocs, getDocFromCache, addDoc, query, orderBy, where, limit, increment } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 import { getAuth, onAuthStateChanged, signInAnonymously, signInWithEmailAndPassword, signOut, sendPasswordResetEmail, createUserWithEmailAndPassword, sendEmailVerification } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 
 const firebaseConfig = {
@@ -3606,6 +3643,9 @@ const db = {
   doc: p => ({
     set: v => { const ref=doc(fs, p), data=JSON.parse(JSON.stringify(v)), before=AUDIT ? prevOf(ref) : null;
       return queued(setDoc(ref, data).then(r => { if (before) logChange(p, before, data); return r; })); },
+    // change one field (path like 'paid.p43_skins') without rewriting the rest of the document
+    field: (f, v) => { const ref=doc(fs, p), data=JSON.parse(JSON.stringify(v)), before=AUDIT ? prevOf(ref) : null;
+      return queued(updateDoc(ref, {[f]: data}).then(r => { if (before) logChange(p, before, before.then(b => { const a=JSON.parse(JSON.stringify(b||{})); let o=a; const ks=f.split('.'); ks.slice(0,-1).forEach(x=>{ o=o[x]=(o[x]&&typeof o[x]==='object')?o[x]:{}; }); o[ks[ks.length-1]]=data; return a; })); return r; })); },
     delete: () => { const ref=doc(fs, p), before=AUDIT ? prevOf(ref) : null;
       return queued(deleteDoc(ref).then(r => { if (before) logChange(p, before, null); return r; })); }
   }),
@@ -3651,9 +3691,9 @@ function shortVal(v){
   if (typeof v==='object'){ const t=JSON.stringify(v); return t.length>80 ? t.slice(0,77)+'…' : t; }
   return v;
 }
-function logChange(path, beforeP, after){
+function logChange(path, beforeP, afterP){
   if (!AUDIT || path.startsWith('auditlog')) return;
-  beforeP.then(before => {
+  Promise.all([beforeP, afterP]).then(([before, after]) => {
     const A=flatOf(before||{}), B=flatOf(after||{}), changes=[];
     new Set([...Object.keys(A), ...Object.keys(B)]).forEach(k => { if (JSON.stringify(A[k]??null)!==JSON.stringify(B[k]??null)) changes.push({ f:k, from:shortVal(A[k]), to:shortVal(B[k]) }); });
     const action = after===null ? 'delete' : before===null ? 'add' : before===undefined ? 'save' : 'edit';
