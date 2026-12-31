@@ -1792,6 +1792,7 @@ V.more = () => `<div class="topbar"><img src="3g-icon.png" alt="">Triple-G Tools
     ${ltRow('#courses','users','Course Pars','Hole-by-hole pars for scoring')}
     ${ltRow('#access','shield','My Account','Sign-in, password, sign out')}
     ${ltRow('#finalize','check','Finalize Game Day','Lock scores &amp; update quotas',true)}
+    ${ltRow('#reports','check','Reports','Dues, app access, members, attendance, winnings')}
     ${ltRow('#backup','shield','Season Backup','Download a season to Excel')}
     ${isOwner() ? ltRow('#changelog','edit','Change History','Who changed what · only you see this') : ''}
     ${isOwner() ? ltRow('#activity','people','App Activity','Who has opened the app · only you see this') : ''}
@@ -1958,6 +1959,7 @@ V.admin = () => `<main>${back()}<div class="pagehead"><h1>Admin</h1></div>
     ${ltRow('#admcheckin','check','Check-in Manager','Check players in or out for this week')}
     ${ltRow('#pairings','users','Pairings','Build, publish & email Wednesday groups')}
     ${ltRow('#admsched','check','Schedule','Add, change or cancel rounds')}
+    ${ltRow('#reports','check','Reports','Dues, app access, members, attendance, winnings')}
     ${ltRow('#backup','shield','Season Backup','Download a season to Excel')}
     ${ltRow('#pubboard','trophy','Public Leaderboard','A view-only link anyone can open')}
   </div></section></main>`;
@@ -2122,7 +2124,7 @@ document.addEventListener('click', e=>{
 });
 addEventListener('hashchange', ()=>document.querySelector('.whotip')?.remove());
 
-const ADMIN_ROUTES = new Set(['summary','gamecoord','changelog','activity','backup','admin','admmembers','adminvite','admsched','admcheckin','expenses','finalize','points','scorekeeper','pairtool','pairings','pubboard']);
+const ADMIN_ROUTES = new Set(['reports','summary','gamecoord','changelog','activity','backup','admin','admmembers','adminvite','admsched','admcheckin','expenses','finalize','points','scorekeeper','pairtool','pairings','pubboard']);
 
 /* ---- Admin: bulk invite (create many logins at once) ---- */
 const EMRX = /[^\s@<>,;"']+@[^\s@<>,;"']+\.[^\s@<>,;"']+/;
@@ -2820,7 +2822,7 @@ async function actLoad(){
   const st=S.act; if (!st || st.busy || !S.db || !S.db.seen) return; st.busy=true;
   try{ const m={}; (await S.db.seen()).forEach(v=>{ if (v&&v.pid) { if (!m[v.pid] || String(v.at)>String(m[v.pid].at)) m[v.pid]=v; } }); st.seen=m; st.err=''; }
   catch(err){ st.err = /permission/i.test(String(err&&(err.code||err.message))) ? 'perm' : 'net'; if (!st.seen) st.seen={}; }
-  st.busy=false; if (route()==='activity') render();
+  st.busy=false; if (route()==='activity' || route()==='reports') render();
 }
 V.activity = () => {
   if (!isOwner()) return `<main>${back()}<div class="pagehead"><h1>App Activity</h1></div><div class="card">Only the group organizer can open this page.</div></main>`;
@@ -2852,6 +2854,133 @@ V.activity = () => {
 };
 document.addEventListener('click', e=>{ const b=e.target.closest('[data-actf],#actRefresh'); if (!b || !S.act) return;
   if (b.id==='actRefresh'){ S.act.seen=null; S.act.err=''; render(); } else { S.act.f=b.dataset.actf; render(); } });
+
+/* ---------- Reports (leaders): one page, several reports, each with filters, Excel download and copy-as-text ---------- */
+S.rp = { k:'dues', f:'', yr:'' };
+const rpMembers = () => SEED.players.filter(p=>!p.guest && !(S.guestBook||{})[p.id]);
+const rpYears = () => { const ys=[...new Set(allRounds().map(r=>r.date.slice(0,4)))].sort(); const t=todayISO().slice(0,4); if (!ys.includes(t)) ys.push(t); return ys; };
+const rpYear = () => S.rp.yr || (()=>{ const t=todayISO().slice(0,4), has=allRounds().some(r=>r.date.startsWith(t) && r.date<=todayISO()); return has ? t : String(+t-1); })();
+const rpDuesYear = () => S.rp.dy || String(Math.max(2026, +todayISO().slice(0,4) + (todayISO().slice(5)>='10-01'?1:0)));
+S.rpWin = {};   // season → {busy, rows, msg}
+async function rpWinLoad(Y){
+  const st = S.rpWin[Y] = {busy:true, msg:'Loading rounds…'}; render();
+  try{
+    const rounds = allRounds().filter(r=>r.date.startsWith(Y) && r.date<=todayISO()), tot={};
+    for (let i=0;i<rounds.length;i++){ st.msg=`Loading round ${i+1} of ${rounds.length}…`; const m=document.getElementById('rpMsg'); if (m) m.textContent=st.msg; await bkLoadRound(rounds[i].date); }
+    const add = (pid, g, amt) => { if (!pid || !amt) return; const t = tot[pid] = tot[pid] || {pid, quota:0, skins:0, ctp:0, wins:0}; t[g]+= +amt||0; t.wins++; };
+    let acct = 0;
+    rounds.forEach(r=>{ const P=payoutData(r.date); P.q.pays.forEach(x=>add(x.pid,'quota',x.amt)); if (P.k) P.k.winners.forEach(w=>add(w.pid,'skins',w.amt));
+      if (P.c) P.c.C.filter(x=>x.list.length).forEach(x=>add(x.list[0].pid,'ctp',P.c.pay)); acct += +roundDiff(P).net||0; });
+    st.rows = Object.values(tot); st.rounds = rounds.length; st.acct = acct; st.busy=false; st.msg='';
+  }catch(err){ st.busy=false; st.msg='Couldn’t load the rounds. Check your connection and try again.'; }
+  if (route()==='reports') render();
+}
+function rpBuild(k){
+  const nmP = p => shortName(p.name);
+  if (k==='dues'){
+    const Y=rpDuesYear(), dk=duesKey(Y), ty=+todayISO().slice(0,4), ys=[...new Set([2026, ty, ty+1])].filter(y=>y>=2026).sort().map(String);
+    const rows = rpMembers().filter(p=>!p.inactive).map(p=>{ const d=duesFor(p), hon=!!p.honorary, amt=d&&+d[dk]||0, memo=d&&d['memo'+dk.slice(1)]||'';
+      const st = hon ? 'hon' : amt ? 'paid' : 'unpaid';
+      return { st, name:nmP(p), cells:[esc(nmP(p)), st==='paid'?`<span class="pill good">${money$(amt)}</span>`:st==='hon'?'<span class="pill neutral">Honorary</span>':'<span class="pill warn">Unpaid</span>', esc(memo)],
+        x:[nmP(p), st==='paid'?'Paid':st==='hon'?'Honorary (no dues)':'Unpaid', amt||'', memo] }; });
+    const paid=rows.filter(r=>r.st==='paid'), owe=rows.filter(r=>r.st==='unpaid'), sum=paid.reduce((a,r)=>a+(+r.x[2]||0),0);
+    return { title:`${Y} Dues`, rows, pick:`<label class="small" for="rpDy">Year</label><select id="rpDy">${ys.map(y=>`<option${y===Y?' selected':''}>${y}</option>`).join('')}</select>`,
+      tiles:[['Paid', `${paid.length} <span class="small muted">of ${paid.length+owe.length}</span>`, money$(sum)+' collected'], ['Unpaid', owe.length, 'active members'], ['Honorary', rows.length-paid.length-owe.length, 'no dues']],
+      filters:[['unpaid','Unpaid',r=>r.st==='unpaid'],['paid','Paid',r=>r.st==='paid'],['all','Everyone',()=>true]],
+      cols:['Member','Dues','How / when paid'], xcols:['Member','Status',`${Y} dues ($)`,'How / when paid'],
+      note:'Active members only. Record payments on the Dues page.', text:r=>r.name };
+  }
+  if (k==='access'){
+    const own=isOwner(); if (own){ S.act = S.act || {seen:null,f:'all',busy:false,err:''}; if (!S.act.seen && !S.act.busy && S.dbStatus==='ready') setTimeout(actLoad,0); }
+    const seen=(own&&S.act&&S.act.seen)||{}, wk=Date.now()-7*864e5, two=Date.now()-14*864e5;
+    const LBL={week:['good','This week'],recent:['good','Last week'],stale:['warn','2+ weeks ago'],never:['warn','Never opened'],nologin:['bad','No login'],disabled:['neutral','Disabled'],login:['good','Has login']};
+    const rows = biPool().map(p=>{ const u=userFor(p.id), v=seen[p.id], t=v?+new Date(v.at):0;
+      const st = !u ? 'nologin' : u.role==='disabled' ? 'disabled' : !own ? 'login' : !v ? 'never' : t>=wk ? 'week' : t>=two ? 'recent' : 'stale';
+      const [pc,pl]=LBL[st];
+      return { st, name:nmP(p), cells:[`${esc(nmP(p))}${u?.email?`<div class="small muted" style="word-break:break-all">${esc(u.email)}</div>`:''}`, `<span class="pill ${pc}">${pl}</span>${own&&v?`<div class="small muted">${esc(actAgo(v.at)+(v.device?' · '+v.device:''))}</div>`:''}`],
+        x:[nmP(p), pl, u?.email||'', ...(own?[v?String(v.at).slice(0,10):'', v?.device||'', v?.visits||'']:[])] }; });
+    const has=rows.filter(r=>!['nologin','disabled'].includes(r.st)), opened=rows.filter(r=>['week','recent','stale'].includes(r.st));
+    return { title:'App Access', rows,
+      tiles:[['Have a login', `${has.length} <span class="small muted">of ${rows.length}</span>`, 'active members'], ['No login', rows.filter(r=>r.st==='nologin').length, 'need an invite'], ...(own?[['Opened the app', opened.length, `${rows.filter(r=>r.st==='week').length} this week`]]:[])],
+      filters:[['all','Everyone',()=>true],['nologin','No login',r=>r.st==='nologin'], ...(own?[['never','Never opened',r=>r.st==='never'],['stale','Not in 2+ weeks',r=>r.st==='stale']]:[['login','Has login',r=>r.st==='login']])],
+      cols:['Member','Status'], xcols:['Member','Status','Login email', ...(own?['Last opened','Device','Visits']:[])],
+      note: own ? 'Last opened comes from App Activity (only you can see that part).' : 'Shows who has an app login. Add logins in Admin → Bulk Invite.', text:r=>r.name };
+  }
+  if (k==='members'){
+    const rows = rpMembers().map(p=>{ const e=(S.ethics||{})[p.id], st = p.inactive ? 'inactive' : p.honorary ? 'hon' : 'active';
+      const tags=[p.auto&&!p.inactive?'Regular':'', !p.phone?'No phone':'', !p.email?'No email':''].filter(Boolean);
+      return { st, p, e, name:nmP(p), cells:[`${esc(nmP(p))}${nick(p.name)?` <span class="small muted">“${esc(nick(p.name))}”</span>`:''}${tags.length?`<div class="small muted">${tags.join(' · ')}</div>`:''}`, st==='active'?'<span class="pill good">Active</span>':st==='hon'?'<span class="pill good">Honorary</span>':'<span class="pill neutral">Inactive</span>', e?'<span class="pill good">Agreed</span>':'<span class="pill warn">Not yet</span>'],
+        x:[nmP(p), nick(p.name), st==='active'?'Active':st==='hon'?'Honorary':'Inactive', p.auto?'Yes':'', p.phone||'', p.email||'', e?String(e.at).slice(0,10):''] }; });
+    const act=rows.filter(r=>r.st!=='inactive');
+    return { title:'Members', rows,
+      tiles:[['Active', act.length, `${rows.filter(r=>r.st==='hon').length} honorary · ${act.filter(r=>r.p.auto).length} regulars`], ['Inactive', rows.length-act.length, 'kept for history'], ['Code of Ethics', `${act.filter(r=>r.e).length} <span class="small muted">of ${act.length}</span>`, 'active members agreed']],
+      filters:[['active','Active',r=>r.st!=='inactive'],['inactive','Inactive',r=>r.st==='inactive'],['hon','Honorary',r=>r.st==='hon'],['reg','Regulars',r=>r.st!=='inactive'&&r.p.auto],['contact','Missing phone/email',r=>r.st!=='inactive'&&(!r.p.phone||!r.p.email)],['ethics','Ethics not agreed',r=>r.st!=='inactive'&&!r.e],['all','Everyone',()=>true]],
+      cols:['Member','Status','Code of Ethics'], xcols:['Member','Nickname','Status','Wednesday regular','Phone','Email','Code of Ethics agreed'],
+      note:'Change a member’s status in Admin → Members.', text:r=>r.name };
+  }
+  const pickY = Y => `<label class="small" for="rpYr">Season</label><select id="rpYr">${rpYears().map(y=>`<option${y===Y?' selected':''}>${y}</option>`).join('')}</select>`;
+  if (k==='attend'){
+    const Y=rpYear(), rounds=allRounds().filter(r=>r.date.startsWith(Y) && r.date<=todayISO()), today=+new Date(todayISO());
+    const rows = rpMembers().filter(p=>!p.inactive).map(p=>{ const sc=scoresFor(p), pl=rounds.filter(r=>typeof sc[r.date]==='number'), ns=rounds.filter(r=>sc[r.date]==='NS').length;
+      const last=Object.keys(sc).filter(d=>typeof sc[d]==='number').sort().pop()||'', days=last?Math.round((today-+new Date(last))/864e5):null, q=quotaBefore(p, sc, '9999-12-31');
+      const avg=pl.length?Math.round(pl.reduce((a,r)=>a+sc[r.date],0)/pl.length*10)/10:'';
+      return { n:pl.length, days, name:nmP(p), cells:[esc(nmP(p)), `<b>${pl.length}</b><span class="small muted"> of ${rounds.length}</span>`, last?`${fmt(last, last.slice(0,4)===todayISO().slice(0,4)?{month:'short',day:'numeric'}:{month:'short',day:'numeric',year:'numeric'})}<div class="small muted">${days} day${days===1?'':'s'} ago</div>`:'<span class="muted small">Never</span>', q??'<span class="muted small">—</span>'],
+        x:[nmP(p), pl.length, rounds.length?Math.round(pl.length/rounds.length*100)+'%':'', avg, ns||'', last, days??'', q??''] }; }).sort((a,b)=>b.n-a.n || a.name.localeCompare(b.name));
+    const players=rows.filter(r=>r.n);
+    return { title:`${Y} Attendance & Quotas`, rows, pick:pickY(Y),
+      tiles:[['Rounds played', rounds.length, `${Y} season`], ['Members who played', `${players.length} <span class="small muted">of ${rows.length}</span>`, players.length?`avg ${Math.round(players.reduce((a,r)=>a+r.n,0)/players.length*10)/10} rounds each`:''], ['Away 60+ days', rows.filter(r=>r.days===null||r.days>=60).length, 'or never played']],
+      filters:[['all','Everyone',()=>true],['away','Away 60+ days',r=>r.days===null||r.days>=60],['none',`No rounds in ${Y}`,r=>!r.n]],
+      cols:['Member','Rounds','Last played','Quota'], xcols:['Member',`Rounds in ${Y}`,'Attendance','Average points','No-shows','Last played','Days since','Current quota'],
+      note:'Active members, Wednesday rounds only (side rounds don’t count). Quota is the average of the last three rounds.', text:r=>`${r.name} (${r.n})` };
+  }
+  if (k==='win'){
+    const Y=rpYear(), W=S.rpWin[Y];
+    const nm = id => PBY[id] ? shortName(PBY[id].name) : (S.guestBook?.[id] ? `${S.guestBook[id].first} ${S.guestBook[id].last}` : id);
+    if (!W || !W.rows) return { title:`${Y} Winnings`, pick:pickY(Y), tiles:[], filters:[], cols:[], rows:[], load:true, busy:W&&W.busy, msg:W&&W.msg };
+    const rows = W.rows.map(t=>{ const tot=t.quota+t.skins+t.ctp, g=!PBY[t.pid]||PBY[t.pid].guest;
+      return { tot, name:nm(t.pid), guest:g, cells:[`${esc(nm(t.pid))}${g?' <span class="small muted">guest</span>':''}`, money$(t.quota), money$(t.skins), money$(t.ctp), `<b>${money$(tot)}</b>`],
+        x:[nm(t.pid), g?'Guest':'Member', t.quota, t.skins, t.ctp, tot, t.wins] }; }).sort((a,b)=>b.tot-a.tot || a.name.localeCompare(b.name));
+    const sum=g=>W.rows.reduce((a,t)=>a+t[g],0);
+    return { title:`${Y} Winnings`, rows, pick:pickY(Y),
+      tiles:[['Paid out', money$(sum('quota')+sum('skins')+sum('ctp')), `${W.rounds} rounds · ${rows.length} winners`], ['Skins', money$(sum('skins')), `quota ${money$(sum('quota'))} · CTP ${money$(sum('ctp'))}`], ['3G account', money$(W.acct), 'from payout rounding']],
+      filters:[['all','Everyone',()=>true],['mem','Members',r=>!r.guest],['guest','Guests',r=>r.guest]],
+      cols:['Player','Quota','Skins','CTP','Total'], xcols:['Player','Member or guest','Quota game ($)','Skins ($)','Closest to the pin ($)','Total ($)','Times paid'],
+      note:'Wednesday rounds only, from the payouts the app worked out for each round.', text:r=>`${r.name} ${money$(r.tot)}` };
+  }
+}
+const RP_LIST = [['dues','Dues'],['access','App Access'],['members','Members'],['attend','Attendance'],['win','Winnings']];
+V.reports = () => {
+  const k=S.rp.k, R=rpBuild(k);
+  const fk = R.filters.find(f=>f[0]===S.rp.f) ? S.rp.f : (R.filters[0]||[''])[0], fn=(R.filters.find(f=>f[0]===fk)||[0,0,()=>true])[2];
+  const shown = R.rows.filter(fn); S.rp.cur = { R, shown, fk };
+  const tile=(t,big,sub)=>`<div class="tile"><b>${t}</b><span style="font-size:22px;font-weight:800;color:var(--green-2)">${big}</span><span class="small muted">${sub}</span></div>`;
+  return `<main>${back()}<div class="pagehead"><h1>Reports</h1></div>${dbNote()}
+  <div class="seg" role="group" aria-label="Report" style="flex-wrap:wrap">${RP_LIST.map(([v,l])=>`<button data-rpk="${v}" aria-pressed="${v===k}">${l}</button>`).join('')}</div>
+  <section class="card"><div class="pagehead"><h2 style="margin:0">${esc(R.title)}</h2>${R.pick?`<div class="row" style="gap:6px">${R.pick}</div>`:''}</div>
+  ${R.load ? `<div class="small muted" style="margin:6px 0 10px">Adds up every quota, skins and closest-to-the-pin payout for the season. It takes a moment to load the rounds.</div><button class="btn gold" id="rpWinGo" ${R.busy||S.dbStatus!=='ready'?'disabled':''}>${R.busy?'Loading…':'Build winnings report'}</button><div class="small" id="rpMsg" role="status" style="margin-top:6px">${esc(R.msg||'')}</div></section></main>` : `
+  ${R.tiles.length?`<div class="tiles" style="margin-top:8px">${R.tiles.map(t=>tile(...t)).join('')}</div>`:''}
+  ${R.filters.length>1?`<div class="seg" role="group" aria-label="Show" style="flex-wrap:wrap;margin-top:8px">${R.filters.map(([v,l,f])=>`<button data-rpf="${v}" aria-pressed="${v===fk}">${l} (${R.rows.filter(f).length})</button>`).join('')}</div>`:''}
+  <div class="tablewrap" style="margin-top:8px"><table class="compact"><thead><tr>${R.cols.map(c=>`<th>${c}</th>`).join('')}</tr></thead><tbody>
+  ${shown.map(r=>`<tr>${r.cells.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${R.cols.length}" class="muted">Nobody in this list.</td></tr>`}</tbody></table></div>
+  <div class="row" style="margin-top:10px"><button class="btn" id="rpXlsx" ${shown.length?'':'disabled'}>Download Excel</button><button class="btn ghost" id="rpCopy" ${shown.length?'':'disabled'}>Copy list</button><span class="small" id="rpMsg" role="status"></span></div>
+  <div class="small muted" style="margin-top:6px">${esc(R.note||'')} “Copy list” gives a plain list of names to paste into WhatsApp, a text or an email.</div></section></main>`}`;
+};
+document.addEventListener('click', async e=>{ const b=e.target.closest('[data-rpk],[data-rpf],#rpXlsx,#rpCopy,#rpWinGo'); if (!b || route()!=='reports') return;
+  if (b.dataset.rpk){ S.rp.k=b.dataset.rpk; S.rp.f=''; render(); return; }
+  if (b.dataset.rpf){ S.rp.f=b.dataset.rpf; render(); return; }
+  if (b.id==='rpWinGo'){ rpWinLoad(rpYear()); return; }
+  const C=S.rp.cur; if (!C) return; const msg=document.getElementById('rpMsg'), fl=(C.R.filters.find(f=>f[0]===C.fk)||[0,''])[1];
+  if (b.id==='rpCopy'){ const t=`Triple-G · ${C.R.title}${fl&&C.R.filters.length>1?' · '+fl:''} (${C.shown.length})\n`+C.shown.map(r=>'• '+C.R.text(r)).join('\n');
+    try{ await navigator.clipboard.writeText(t); msg.textContent='Copied.'; }catch(err){ msg.textContent='Couldn’t copy on this device.'; } return; }
+  if (b.id==='rpXlsx'){ b.disabled=true; msg.textContent='Building…';
+    try{ const X=await loadXLSX(), ws=X.utils.aoa_to_sheet([C.R.xcols, ...C.shown.map(r=>r.x)]); ws['!cols']=C.R.xcols.map(c=>({wch:Math.max(12,String(c).length+2)}));
+      const wb=X.utils.book_new(); X.utils.book_append_sheet(wb, ws, C.R.title.slice(0,31).replace(/[\\/?*[\]:]/g,''));
+      X.writeFile(wb, `Triple-G ${C.R.title}${fl&&C.R.filters.length>1?' - '+fl.replace(/[\\/]/g,'-'):''} ${todayISO()}.xlsx`); msg.textContent='Downloaded.'; }
+    catch(err){ msg.textContent='Couldn’t build the file. Check your connection and try again.'; }
+    b.disabled=false; return; }
+});
+document.addEventListener('change', e=>{ if (route()!=='reports') return; const t=e.target;
+  if (t.id==='rpYr'){ S.rp.yr=t.value; render(); } else if (t.id==='rpDy'){ S.rp.dy=t.value; render(); } });
 
 V.backup = () => {
   const ys=backupSeasons(), cur=new Date().getFullYear(), last=(S.backups&&S.backups.seasons)||{};
